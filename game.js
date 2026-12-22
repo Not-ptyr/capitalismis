@@ -1,5 +1,5 @@
 // =========================================================================
-// 0. BIRTHDAY FORM (LOCKED ONCE SUBMITTED) & REAL-TIME AGE-UP CHECKER
+// 0. BIRTHDAY FORM (LOCKED ONCE SUBMITTED) & REAL-TIME AGE-UP CHECKER bro can it check the damn script already
 // =========================================================================
 const birthFormLayer = document.getElementById('birth-form-layer');
 const bdayMonthSelect = document.getElementById('bday-month');
