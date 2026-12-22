@@ -1,0 +1,803 @@
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+body, html {
+    width: 100%;
+    height: 100%;
+    background-color: #090909;
+    color: #e4e4e4;
+    font-family: 'Courier New', Courier, monospace;
+    overflow: hidden;
+    touch-action: none;
+}
+
+/* Rough CRT / VHS Imperfection Overlay */
+#crt-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    pointer-events: none;
+    z-index: 999;
+    background: 
+        linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.32) 50%),
+        radial-gradient(circle, rgba(0,0,0,0) 62%, rgba(0,0,0,0.75) 100%);
+    background-size: 100% 4px, 100% 100%;
+}
+
+@keyframes screen-flicker {
+    0% { opacity: 0.98; }
+    50% { opacity: 1; }
+    52% { opacity: 0.94; transform: translateX(1px); }
+    54% { opacity: 0.99; transform: translateX(0); }
+    100% { opacity: 0.98; }
+}
+
+#app-container {
+    width: 100%;
+    height: 100%;
+    position: relative;
+    animation: screen-flicker 5s infinite;
+}
+
+/* ================= 0. BIRTHDAY REGISTRATION FORM LAYER ================= */
+#birth-form-layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at center, #161616 0%, #060606 100%);
+    z-index: 30;
+    padding: 20px;
+}
+
+.slum-form-card {
+    width: min(92vw, 430px);
+    background: #131313;
+    border: 3px solid #4d4d4d;
+    box-shadow: 7px 7px 0px #000;
+    padding: 22px;
+    transform: rotate(-0.6deg);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.form-stamp {
+    font-size: 0.7rem;
+    color: #9e4747;
+    border: 1px dashed #9e4747;
+    padding: 3px 8px;
+    align-self: flex-start;
+    letter-spacing: 1.5px;
+}
+
+.form-title {
+    font-size: 1.35rem;
+    font-weight: bold;
+    letter-spacing: 2px;
+    color: #ececec;
+    border-bottom: 2px solid #2e2e2e;
+    padding-bottom: 8px;
+}
+
+.form-sub {
+    font-size: 0.82rem;
+    color: #999;
+    line-height: 1.45;
+}
+
+.form-row {
+    display: flex;
+    gap: 10px;
+}
+
+.form-group {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.form-group label {
+    font-size: 0.72rem;
+    color: #888;
+    letter-spacing: 1px;
+}
+
+.rough-select {
+    background: #0b0b0b;
+    color: #e4e4e4;
+    border: 2px solid #444;
+    padding: 10px;
+    font-family: inherit;
+    font-size: 0.9rem;
+    outline: none;
+}
+
+.rough-select:focus {
+    border-color: #999;
+}
+
+.form-submit-btn {
+    margin-top: 6px;
+    padding: 13px;
+    background: #1f2620;
+    color: #d8f3dc;
+    border: 2px solid #638267;
+    font-family: inherit;
+    font-size: 1rem;
+    font-weight: bold;
+    letter-spacing: 1.5px;
+    cursor: pointer;
+    box-shadow: 4px 4px 0px #000;
+}
+
+.form-submit-btn:hover {
+    background: #2b382d;
+    border-color: #8eb894;
+}
+
+/* ================= 1. CUTSCENE LAYER ================= */
+#cutscene-layer {
+    position: absolute;
+    inset: 0;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background-color: #080808;
+    z-index: 20;
+}
+
+#visual-frame {
+    width: min(85vw, 340px);
+    height: min(85vw, 340px);
+    border: 3px solid #3a3a3a;
+    background-color: #111;
+    margin-bottom: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    box-shadow: 6px 6px 0px #1f1f1f;
+    transform: rotate(-0.8deg);
+    overflow: hidden;
+    transition: opacity 0.3s ease;
+}
+
+#scene-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+#caption-box {
+    max-width: 600px;
+    min-height: 70px;
+    text-align: center;
+    font-size: clamp(1.05rem, 3.5vw, 1.4rem);
+    line-height: 1.5;
+    letter-spacing: 0.5px;
+    color: #d8d8d8;
+    text-shadow: 2px 2px 0px #000;
+    padding: 0 15px;
+}
+
+@keyframes letter-shake {
+    0%, 100% { transform: translateY(0px); }
+    25% { transform: translateY(-2.2px); }
+    75% { transform: translateY(2.2px); }
+}
+
+.shake-char {
+    display: inline-block;
+    animation: letter-shake 0.18s infinite ease-in-out;
+}
+
+#skip-btn {
+    position: absolute;
+    bottom: 22px;
+    right: 22px;
+    background: #141414;
+    color: #888;
+    border: 2px dashed #444;
+    padding: 10px 16px;
+    font-family: inherit;
+    font-size: 0.9rem;
+    cursor: pointer;
+    text-transform: uppercase;
+    transition: all 0.15s;
+}
+
+#skip-btn:hover, #skip-btn:active {
+    color: #fff;
+    border-color: #888;
+    background: #222;
+}
+
+/* ================= 2. MAIN MENU LAYER ================= */
+#menu-layer {
+    position: absolute;
+    inset: 0;
+    display: none;
+    background: radial-gradient(circle at center, #181818 0%, #070707 100%);
+    padding: 25px;
+    z-index: 15;
+}
+
+.game-title-wrap {
+    position: absolute;
+    top: 12%;
+    left: 50%;
+    transform: translateX(-50%) rotate(-1.5deg);
+    text-align: center;
+    width: 90%;
+}
+
+.game-title {
+    font-size: clamp(2.2rem, 7vw, 4.2rem);
+    font-weight: 900;
+    letter-spacing: 4px;
+    color: #e0e0e0;
+    text-transform: uppercase;
+    text-shadow: 4px 4px 0px #2b2b2b, -2px -1px 0px #4a1515;
+    border-bottom: 4px solid #3c3c3c;
+    display: inline-block;
+    padding-bottom: 4px;
+}
+
+.build-tag {
+    display: block;
+    font-size: 0.75rem;
+    color: #666;
+    margin-top: 6px;
+    letter-spacing: 2px;
+}
+
+.center-menu {
+    position: absolute;
+    top: 52%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    align-items: center;
+    width: min(82vw, 290px);
+}
+
+.menu-btn {
+    width: 100%;
+    padding: 15px 24px;
+    font-family: inherit;
+    font-size: 1.3rem;
+    font-weight: bold;
+    letter-spacing: 2px;
+    background: #171717;
+    color: #ececec;
+    border: 3px solid #555;
+    box-shadow: 5px 5px 0px #000;
+    cursor: pointer;
+    position: relative;
+    transition: transform 0.08s;
+}
+
+#btn-offline {
+    transform: rotate(0.7deg);
+}
+
+#btn-offline:hover, #btn-continue:hover {
+    background: #252525;
+    border-color: #999;
+    transform: rotate(0deg) scale(1.03);
+}
+
+#btn-offline:active, #btn-continue:active {
+    transform: translate(3px, 3px);
+    box-shadow: 2px 2px 0px #000;
+}
+
+#btn-online {
+    transform: rotate(-0.9deg);
+    color: #525252;
+    border-color: #2c2c2c;
+    background: #101010;
+    cursor: not-allowed;
+    box-shadow: 3px 3px 0px #000;
+}
+
+.wip-badge {
+    display: block;
+    font-size: 0.65rem;
+    color: #444;
+    letter-spacing: 1px;
+    margin-top: 3px;
+}
+
+.right-ui-panel {
+    position: absolute;
+    right: 25px;
+    top: 52%;
+    transform: translateY(-50%) rotate(1.2deg);
+    border: 2px solid #383838;
+    background: rgba(15, 15, 15, 0.9);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 4px 4px 0px #000;
+}
+
+.panel-label {
+    font-size: 0.75rem;
+    color: #777;
+    text-transform: uppercase;
+    border-bottom: 1px dashed #333;
+    padding-bottom: 4px;
+    text-align: center;
+}
+
+.ui-toggle-btn {
+    padding: 10px 14px;
+    font-family: inherit;
+    font-size: 0.9rem;
+    font-weight: bold;
+    background: #121212;
+    color: #666;
+    border: 2px solid #2d2d2d;
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.1s;
+}
+
+.ui-toggle-btn.active {
+    background: #242424;
+    color: #e6e6e6;
+    border-color: #888;
+}
+
+.ui-toggle-btn.active::before {
+    content: "> ";
+    color: #b54545;
+}
+
+#replay-btn {
+    position: absolute;
+    bottom: 20px;
+    left: 20px;
+    background: transparent;
+    border: 1px solid #333;
+    color: #555;
+    padding: 8px 12px;
+    font-family: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+
+#replay-btn:hover {
+    color: #aaa;
+    border-color: #666;
+}
+
+/* ================= 3. GAME SANDBOX LAYER ================= */
+#game-layer {
+    position: absolute;
+    inset: 0;
+    display: none;
+    background: #161616;
+    z-index: 10;
+}
+
+#world-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+/* Top-left HUD */
+#hud-top-left {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    background: rgba(14, 14, 14, 0.92);
+    border: 2px solid #444;
+    padding: 9px 13px;
+    box-shadow: 4px 4px 0px #000;
+    z-index: 30;
+    pointer-events: none;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    min-width: 225px;
+}
+
+.hud-name {
+    font-weight: bold;
+    color: #fff;
+    letter-spacing: 0.8px;
+}
+
+.hud-district {
+    color: #b7c9d6;
+    font-weight: bold;
+    font-size: 0.76rem;
+}
+
+.hud-zone {
+    font-size: 0.72rem;
+    font-weight: bold;
+    letter-spacing: 0.4px;
+}
+
+.zone-cave {
+    color: #e6b87d;
+}
+
+.zone-street {
+    color: #8c969e;
+}
+
+.hud-money {
+    color: #76d482;
+    font-weight: bold;
+}
+
+/* Survival Bars (Hunger & Thirst) */
+.vital-bars {
+    margin-top: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.vital-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.68rem;
+}
+
+.vital-label {
+    width: 48px;
+    color: #aaa;
+}
+
+.vital-track {
+    flex: 1;
+    height: 8px;
+    background: #0a0a0a;
+    border: 1px solid #3a3a3a;
+}
+
+.vital-fill {
+    height: 100%;
+    transition: width 0.2s;
+}
+
+#bar-hunger {
+    background: #c9863c;
+    width: 100%;
+}
+
+#bar-thirst {
+    background: #4b94c7;
+    width: 100%;
+}
+
+.hud-equip {
+    color: #c9b87a;
+    font-size: 0.74rem;
+    margin-top: 4px;
+}
+
+/* Top-right Quick Actions */
+#hud-top-right {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    display: flex;
+    gap: 8px;
+    z-index: 30;
+}
+
+.hud-btn {
+    background: #181818;
+    color: #ddd;
+    border: 2px solid #555;
+    padding: 9px 12px;
+    font-family: inherit;
+    font-size: 0.78rem;
+    font-weight: bold;
+    cursor: pointer;
+    box-shadow: 3px 3px 0px #000;
+}
+
+.hud-btn:hover {
+    background: #292929;
+    border-color: #999;
+}
+
+/* Bottom Action Prompt (PC) */
+#pc-hint-bar {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(12, 12, 12, 0.88);
+    border: 1px dashed #444;
+    padding: 6px 13px;
+    font-size: 0.74rem;
+    color: #aaa;
+    z-index: 25;
+    pointer-events: none;
+    text-align: center;
+    white-space: nowrap;
+}
+
+/* ================= MOBILE UI OVERLAY ================= */
+#mobile-controls {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: none;
+    z-index: 28;
+}
+
+#joystick-zone {
+    position: absolute;
+    bottom: 26px;
+    left: 26px;
+    width: 116px;
+    height: 116px;
+    border-radius: 50%;
+    border: 2px dashed rgba(255, 255, 255, 0.25);
+    background: rgba(0, 0, 0, 0.35);
+    pointer-events: auto;
+}
+
+#joystick-knob {
+    position: absolute;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    background: rgba(200, 200, 200, 0.55);
+    border: 2px solid #fff;
+    top: 37px;
+    left: 37px;
+    pointer-events: none;
+}
+
+.mobile-action-cluster {
+    position: absolute;
+    bottom: 26px;
+    right: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    pointer-events: auto;
+}
+
+.mob-btn {
+    padding: 12px 14px;
+    background: rgba(22, 22, 22, 0.9);
+    border: 2px solid #777;
+    color: #fff;
+    font-family: inherit;
+    font-weight: bold;
+    font-size: 0.8rem;
+    box-shadow: 3px 3px 0px #000;
+}
+
+.mob-btn:active {
+    background: #3a3a3a;
+}
+
+/* ================= MODALS ================= */
+.modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.8);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+    padding: 15px;
+}
+
+.rough-window {
+    background: #141414;
+    border: 3px solid #555;
+    box-shadow: 7px 7px 0px #000;
+    width: min(95vw, 580px);
+    max-height: 90vh;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.win-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 2px solid #333;
+    padding-bottom: 8px;
+}
+
+.win-title {
+    font-size: 1rem;
+    font-weight: bold;
+    letter-spacing: 1px;
+}
+
+.close-win-btn {
+    background: #251515;
+    border: 1px solid #733;
+    color: #e88;
+    padding: 4px 10px;
+    font-family: inherit;
+    cursor: pointer;
+    font-weight: bold;
+}
+
+.stalker-grid-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.inv-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 4px;
+    background: #0b0b0b;
+    border: 2px solid #3a3a3a;
+    padding: 6px;
+}
+
+.grid-cell {
+    aspect-ratio: 1 / 1;
+    background: #191919;
+    border: 1px solid #2c2c2c;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.62rem;
+    text-align: center;
+    padding: 2px;
+    cursor: pointer;
+    position: relative;
+}
+
+.grid-cell.occupied {
+    background: #283029;
+    border-color: #638267;
+    color: #e6ffe9;
+}
+
+.grid-cell.occupied.selected {
+    border: 2px solid #ffd54f;
+    background: #363322;
+}
+
+.grid-cell .slot-badge {
+    position: absolute;
+    top: 2px;
+    right: 3px;
+    font-size: 0.54rem;
+    color: #999;
+}
+
+.item-inspector {
+    background: #101010;
+    border: 1px dashed #444;
+    padding: 10px;
+    font-size: 0.8rem;
+    min-height: 76px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.inspector-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.action-mini-btn {
+    background: #222;
+    border: 1px solid #666;
+    color: #eee;
+    padding: 5px 9px;
+    font-family: inherit;
+    font-size: 0.74rem;
+    cursor: pointer;
+}
+
+.action-mini-btn:hover {
+    background: #333;
+}
+
+.dialogue-body {
+    background: #0d0d0d;
+    border: 1px solid #333;
+    padding: 12px;
+    font-size: 0.88rem;
+    line-height: 1.45;
+    color: #dcdcdc;
+}
+
+.exchange-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 230px;
+    overflow-y: auto;
+}
+
+.exchange-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    background: #1a1a1a;
+    border: 1px solid #383838;
+    padding: 8px 10px;
+    font-size: 0.8rem;
+}
+
+#status-toast {
+    position: fixed;
+    bottom: 52px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #191919;
+    border: 2px solid #666;
+    color: #eee;
+    padding: 10px 18px;
+    font-size: 0.84rem;
+    box-shadow: 4px 4px 0px #000;
+    z-index: 120;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+    text-align: center;
+    max-width: 90vw;
+}
+
+#status-toast.show {
+    opacity: 1;
+}
+
+@media (max-width: 720px) {
+    .game-title-wrap { top: 7%; }
+    .center-menu { top: 43%; }
+    .right-ui-panel {
+        top: auto;
+        bottom: 65px;
+        right: 18px;
+        transform: rotate(0.8deg);
+        flex-direction: row;
+        align-items: center;
+        padding: 10px;
+    }
+    .panel-label {
+        border-bottom: none;
+        border-right: 1px dashed #333;
+        padding-bottom: 0;
+        padding-right: 8px;
+    }
+    #pc-hint-bar { display: none !important; }
+}
