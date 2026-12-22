@@ -1,23 +1,69 @@
 // =========================================================================
-// 0. BIRTHDAY FORM & REAL-TIME AGE-UP CHECKER
+// 0. BIRTHDAY FORM (LOCKED ONCE SUBMITTED) & REAL-TIME AGE CHECKER
 // =========================================================================
-const birthFormLayer = document.getElementById('birth-form-layer');
-const bdayMonthSelect = document.getElementById('bday-month');
-const bdayDaySelect = document.getElementById('bday-day');
-const submitBdayBtn = document.getElementById('submit-bday-btn');
-
-for (let d = 1; d <= 31; d++) {
-    const opt = document.createElement('option');
-    opt.value = d;
-    opt.textContent = d;
-    if (d === 27) opt.selected = true;
-    bdayDaySelect.appendChild(opt);
-}
-
+const BDAY_LOCK_KEY = 'capitalismis_locked_bday_v1';
 let userBirthMonth = 12;
 let userBirthDay = 27;
 let kienBaseAge = 15;
 let birthdayCelebratedThisSession = false;
+
+function initBirthdayForm() {
+    const birthFormLayer = document.getElementById('birth-form-layer');
+    const bdayMonthSelect = document.getElementById('bday-month');
+    const bdayDaySelect = document.getElementById('bday-day');
+    const submitBdayBtn = document.getElementById('submit-bday-btn');
+
+    if (!birthFormLayer || !bdayMonthSelect || !bdayDaySelect || !submitBdayBtn) return;
+
+    bdayDaySelect.innerHTML = '';
+    for (let d = 1; d <= 31; d++) {
+        const opt = document.createElement('option');
+        opt.value = String(d);
+        opt.textContent = String(d);
+        if (d === 27) opt.selected = true;
+        bdayDaySelect.appendChild(opt);
+    }
+
+    const card = birthFormLayer.querySelector('.slum-form-card');
+    if (card && !card.querySelector('.bday-lock-warning')) {
+        const warn = document.createElement('div');
+        warn.className = 'bday-lock-warning';
+        warn.style.cssText = 'color:#ff4d4d; font-weight:bold; text-decoration:underline; font-size:0.86rem; margin-bottom:12px; letter-spacing:0.6px;';
+        warn.textContent = 'THIS CANNOT BE CHANGED.';
+        const formRow = card.querySelector('.form-row');
+        if (formRow) card.insertBefore(warn, formRow);
+    }
+
+    const lockedRaw = localStorage.getItem(BDAY_LOCK_KEY);
+    if (lockedRaw) {
+        try {
+            const parsed = JSON.parse(lockedRaw);
+            userBirthMonth = parseInt(parsed.month, 10) || 12;
+            userBirthDay = parseInt(parsed.day, 10) || 27;
+            bdayMonthSelect.value = String(userBirthMonth);
+            bdayDaySelect.value = String(userBirthDay);
+            bdayMonthSelect.disabled = true;
+            bdayDaySelect.disabled = true;
+            birthFormLayer.style.display = 'none';
+            checkKienAge();
+            startCutscene();
+            return;
+        } catch (e) {
+            localStorage.removeItem(BDAY_LOCK_KEY);
+        }
+    }
+
+    submitBdayBtn.onclick = () => {
+        userBirthMonth = parseInt(bdayMonthSelect.value, 10) || 12;
+        userBirthDay = parseInt(bdayDaySelect.value, 10) || 27;
+        localStorage.setItem(BDAY_LOCK_KEY, JSON.stringify({ month: userBirthMonth, day: userBirthDay }));
+        bdayMonthSelect.disabled = true;
+        bdayDaySelect.disabled = true;
+        birthFormLayer.style.display = 'none';
+        checkKienAge();
+        startCutscene();
+    };
+}
 
 function checkKienAge() {
     const now = new Date();
@@ -29,24 +75,16 @@ function checkKienAge() {
     if (ageEl) ageEl.textContent = currentAge;
     if (badgeEl) badgeEl.textContent = isTodayBirthday ? '[BIRTHDAY! +1 AGE]' : '';
 
-    if (isTodayBirthday && !birthdayCelebratedThisSession && gameActive) {
+    if (isTodayBirthday && !birthdayCelebratedThisSession && typeof gameActive !== 'undefined' && gameActive) {
         birthdayCelebratedThisSession = true;
-        showToast(`HAPPY BIRTHDAY! Today matches your birthday—Kien aged up to ${currentAge}!`);
+        showToast(`HAPPY BIRTHDAY! Today matches your locked birthday—Kien aged up to ${currentAge}!`);
     }
 }
 
 setInterval(checkKienAge, 15000);
 
-submitBdayBtn.addEventListener('click', () => {
-    userBirthMonth = parseInt(bdayMonthSelect.value, 10);
-    userBirthDay = parseInt(bdayDaySelect.value, 10);
-    birthFormLayer.style.display = 'none';
-    checkKienAge();
-    startCutscene();
-});
-
 // =========================================================================
-// 1. SOUNDS FOLDER AUDIO SYSTEM (Auto-detects .mp3, .wav, .ogg, .flac, .m4a + silent fallback)
+// 1. SOUNDS FOLDER AUDIO SYSTEM (.mp3, .wav, .ogg, .flac, .m4a + silent fallback)
 // =========================================================================
 const AudioSystem = {
     tracks: {},
@@ -141,8 +179,8 @@ const AudioSystem = {
         }
     },
 
-    syncEnvironment(insideCave) {
-        const desired = insideCave ? 'inside' : 'outside';
+    syncEnvironment(insideWarmCave) {
+        const desired = insideWarmCave ? 'inside' : 'outside';
         if (this.currentEnv === desired) return;
         this.currentEnv = desired;
         this.playTrack(desired);
@@ -482,7 +520,7 @@ if (window.innerWidth <= 720) {
 }
 
 // =========================================================================
-// 3. RANDOMIZED DISTRICTS, AGING CAVES & WEATHER / DENSITY ENGINE (v 1.4)
+// 3. DISTRICTS, AGING CAVES, WEATHER EVENTS & SURVIVAL SANDBOX ENGINE
 // =========================================================================
 const worldCanvas = document.getElementById('world-canvas');
 const wCtx = worldCanvas.getContext('2d');
@@ -492,17 +530,16 @@ const MAP_SIZE = 64;
 // 0 = OUTSIDE Street
 // 1 = Diggable Slum Mass / Wall
 // 2 = Resource Vein Wall (harvestable with Pickaxe)
-// 3 = Barebones Bed (Sleep to save progress!)
-// 4 = Trash Pile (Disappears once dug through!)
-// 5 = SLUM CAVE Interior Floor (warm, clear of street fog)
+// 3 = Barebones Bed (Sleep to save progress)
+// 4 = Trash Pile (Disappears once dug through)
+// 5 = WARM SLUM CAVE Interior Floor
 // 6 = COMMUNICATION BOARD (50,000 Rubleans Goal)
-// 7 = Sleeping Bag (Placeable & Sleepable to save progress!)
-// 8 = AGING SLUM CAVE Interior Floor (cold, abandoned, eerie)
-// 9 = Dusty Unfunctional Bed (Too old and dusty to sleep in!)
+// 7 = Sleeping Bag (Placeable & Sleepable to save progress)
+// 8 = AGING SLUM CAVE Floor (Abandoned, cold, no warmth)
+// 9 = Dusty Unfunctional Bed (Too old & dusty to sleep in)
 let worldGrid = [];
 let wallHP = {};
-let placedProps = []; // { id, tx, ty, key, name, slots, solidBlock, isStorage, lightRadius, lightStyle, storedItems, shopOwned, brokerOwned }
-let caveZones = []; // { id, minX, maxX, minY, maxY, isAging, tempCorrupted }
+let placedProps = [];
 let activeCrateProp = null;
 let npcs = [];
 let bullets = [];
@@ -512,138 +549,68 @@ let lastBirdCheckTime = 0;
 let gameActive = false;
 let gameAnimId = null;
 
-// Weather / Density 300s (5-minute) Cycle State
-const WeatherSystem = {
-    cycleDurationSec: 300, // 5 minutes between events
-    eventDurationSec: 60,  // 1 minute active event duration
-    timerSec: 300,
-    activeEvent: null,     // null | { type: 'density' | 'rain', districtIdx: number, remainingSec: number }
-    nextEvent: null,       // { type: 'density' | 'rain', districtIdx: number }
-    lastTickMs: 0,
-    damageAccum: 0,
-
-    pickRandomEvent() {
-        const type = Math.random() < 0.55 ? 'density' : 'rain';
-        const districtIdx = Math.floor(Math.random() * Math.max(1, districts.length));
-        return { type, districtIdx };
-    },
-
-    reset() {
-        this.timerSec = this.cycleDurationSec;
-        this.activeEvent = null;
-        this.nextEvent = this.pickRandomEvent();
-        this.lastTickMs = performance.now();
-        this.damageAccum = 0;
-    },
-
-    update(nowMs) {
-        if (!this.lastTickMs) this.lastTickMs = nowMs;
-        const dt = (nowMs - this.lastTickMs) / 1000;
-        this.lastTickMs = nowMs;
-        if (dt <= 0 || dt > 5) return;
-
-        if (this.activeEvent) {
-            this.activeEvent.remainingSec -= dt;
-            if (this.activeEvent.remainingSec <= 0) {
-                const endedType = this.activeEvent.type;
-                const dName = districts[this.activeEvent.districtIdx]?.name || 'UNKNOWN';
-                this.activeEvent = null;
-                this.timerSec = this.cycleDurationSec;
-                this.nextEvent = this.pickRandomEvent();
-                if (endedType === 'density') {
-                    restoreCavesAfterDensity();
-                    showToast(`DENSITY FOG lifted from ${dName.toUpperCase()}. Caves stabilized.`);
-                } else {
-                    showToast(`Rain cleared over ${dName.toUpperCase()}.`);
-                }
-            }
-        } else {
-            this.timerSec -= dt;
-            if (this.timerSec <= 0) {
-                const ev = this.nextEvent || this.pickRandomEvent();
-                this.activeEvent = {
-                    type: ev.type,
-                    districtIdx: ev.districtIdx,
-                    remainingSec: this.eventDurationSec
-                };
-                this.nextEvent = this.pickRandomEvent();
-                const dName = districts[ev.districtIdx]?.name || 'UNKNOWN';
-                if (ev.type === 'density') {
-                    corruptCavesForDensity(ev.districtIdx);
-                    showToast(`DENSITY WARNING: ${dName.toUpperCase()} is uninhabitable for 60s! 90% of caves turned AGING!`);
-                } else {
-                    showToast(`WEATHER ALERT: Watch out for rain in ${dName}!`);
-                }
-            }
-        }
-    }
-};
-
-function corruptCavesForDensity(districtIdx) {
-    const targetDist = districts[districtIdx];
-    if (!targetDist) return;
-    caveZones.forEach(cz => {
-        if (cz.isAging) return; // Already permanently aging
-        const midX = ((cz.minX + cz.maxX) / 2) * TILE_SIZE;
-        const midY = ((cz.minY + cz.maxY) / 2) * TILE_SIZE;
-        const d = getDistrictAt(midX, midY);
-        if (d.name === targetDist.name && Math.random() < 0.90) {
-            cz.tempCorrupted = true;
-            for (let y = cz.minY; y <= cz.maxY; y++) {
-                for (let x = cz.minX; x <= cz.maxX; x++) {
-                    if (worldGrid[y] && worldGrid[y][x] === 5) {
-                        worldGrid[y][x] = 8;
-                    }
-                }
-            }
-        }
-    });
-}
-
-function restoreCavesAfterDensity() {
-    caveZones.forEach(cz => {
-        if (cz.tempCorrupted) {
-            cz.tempCorrupted = false;
-            for (let y = cz.minY; y <= cz.maxY; y++) {
-                for (let x = cz.minX; x <= cz.maxX; x++) {
-                    if (worldGrid[y] && worldGrid[y][x] === 8) {
-                        worldGrid[y][x] = 5;
-                    }
-                }
-            }
-        }
-    });
-}
-
-// Shone Phone Local Trades & Player Deals
-let localTrades = [];
-let playerDeals = [];
-let activeShoneTab = 'weather';
-
-function refreshLocalTrades() {
-    const NPC_POOL = ["Vanya Ash", "Miro Grime", "Sora Rust", "Kael Fogwalker", "Dima Cinder", "Talia Haze", "Bram Vein", "Oleg Soot"];
-    const POSSIBLE_TRADES = [
-        { offerKey: 'water', wantKey: 'scrap', seller: NPC_POOL[0] },
-        { offerKey: 'ration', wantKey: 'scrap', seller: NPC_POOL[1] },
-        { offerKey: 'ammo_scrap_pistol', wantKey: 'tincan', seller: NPC_POOL[2] },
-        { offerKey: 'tea', wantKey: 'jerky', seller: NPC_POOL[3] },
-        { offerKey: 'pickaxe', wantKey: 'ore', seller: NPC_POOL[4] },
-        { offerKey: 'sleeping_bag', wantKey: 'circuit', seller: NPC_POOL[5] },
-        { offerKey: 'bottle5l', wantKey: 'water', seller: NPC_POOL[6] },
-        { offerKey: 'shake', wantKey: 'watch', seller: NPC_POOL[7] }
-    ];
-    POSSIBLE_TRADES.sort(() => Math.random() - 0.5);
-    localTrades = POSSIBLE_TRADES.slice(0, 4).map((t, i) => ({
-        id: `trade_${Date.now()}_${i}`,
-        ...t
-    }));
-}
-
 const DISTRICT_ADJ = ["Foggy", "Outer", "Ash", "Hollow", "Bleak", "Soot", "Grim", "Lower", "Rusty", "Pale", "Silent", "Damp"];
 const DISTRICT_CITY = ["Lin", "Tigrad", "Vorsk", "Kholm", "Mire", "Grad", "Belk", "Zarya", "Narrows", "Basin", "Trench", "Gora"];
 
 let districts = [];
 let currentDistrictKey = '';
+
+// Weather & Density Fog Event Scheduler (Every 300s / 5 minutes -> 60s event)
+let weatherState = {
+    nextEventAt: 0,
+    nextType: 'DENSITY', // 'DENSITY' or 'RAIN'
+    nextDistrictIndex: 0,
+    activeEvent: null, // { type, districtIndex, endsAt }
+    savedCaveSnapshot: []
+};
+
+function scheduleNextWeatherEvent(fromTime) {
+    weatherState.nextEventAt = fromTime + 300000; // 300s (5 minutes)
+    weatherState.nextType = Math.random() < 0.65 ? 'DENSITY' : 'RAIN';
+    weatherState.nextDistrictIndex = Math.floor(Math.random() * districts.length);
+}
+
+function triggerScheduledWeatherEvent(now) {
+    const ev = {
+        type: weatherState.nextType,
+        districtIndex: weatherState.nextDistrictIndex,
+        endsAt: now + 60000 // Lasts 1 minute (60s)
+    };
+    weatherState.activeEvent = ev;
+    const targetDist = districts[ev.districtIndex];
+
+    if (ev.type === 'DENSITY') {
+        // 90% of warm slum caves (tile 5) temporarily become Aging Slum Caves (tile 8) during the Fog attack
+        weatherState.savedCaveSnapshot = [];
+        for (let y = 0; y < MAP_SIZE; y++) {
+            for (let x = 0; x < MAP_SIZE; x++) {
+                if (worldGrid[y][x] === 5 && Math.random() < 0.90) {
+                    weatherState.savedCaveSnapshot.push({ x, y });
+                    worldGrid[y][x] = 8;
+                }
+            }
+        }
+        showToast(`DENSITY FOG ENGULFS ${targetDist.name.toUpperCase()}! 90% of caves turned cold & aging!`);
+    } else {
+        showToast(`ACID RAIN FALLS OVER ${targetDist.name.toUpperCase()}!`);
+    }
+
+    scheduleNextWeatherEvent(now);
+}
+
+function endActiveWeatherEvent() {
+    if (!weatherState.activeEvent) return;
+    if (weatherState.activeEvent.type === 'DENSITY' && weatherState.savedCaveSnapshot.length > 0) {
+        weatherState.savedCaveSnapshot.forEach(pos => {
+            if (worldGrid[pos.y] && worldGrid[pos.y][pos.x] === 8) {
+                worldGrid[pos.y][pos.x] = 5;
+            }
+        });
+        weatherState.savedCaveSnapshot = [];
+    }
+    showToast(`Weather cleared in ${districts[weatherState.activeEvent.districtIndex].name.toUpperCase()}.`);
+    weatherState.activeEvent = null;
+}
 
 function generateDistricts() {
     const usedNames = new Set();
@@ -659,10 +626,10 @@ function generateDistricts() {
     };
 
     districts = [
-        { qx: 0, qy: 0, name: makeName(), streetVision: 235, caveVision: 335, fogRgb: '36, 38, 41' },
-        { qx: 1, qy: 0, name: makeName(), streetVision: 170, caveVision: 310, fogRgb: '44, 46, 50' },
-        { qx: 0, qy: 1, name: makeName(), streetVision: 295, caveVision: 360, fogRgb: '30, 33, 36' },
-        { qx: 1, qy: 1, name: makeName(), streetVision: 205, caveVision: 325, fogRgb: '40, 39, 37' }
+        { idx: 0, qx: 0, qy: 0, name: makeName(), streetVision: 235, caveVision: 335, fogRgb: '36, 38, 41' },
+        { idx: 1, qx: 1, qy: 0, name: makeName(), streetVision: 170, caveVision: 310, fogRgb: '44, 46, 50' },
+        { idx: 2, qx: 0, qy: 1, name: makeName(), streetVision: 295, caveVision: 360, fogRgb: '30, 33, 36' },
+        { idx: 3, qx: 1, qy: 1, name: makeName(), streetVision: 205, caveVision: 325, fogRgb: '40, 39, 37' }
     ];
 }
 
@@ -694,6 +661,11 @@ let inventory = [];
 let selectedItemUid = null;
 let uidCounter = 1;
 
+// Local Shone Trades & Player Deals
+let localShoneTrades = [];
+let playerShoneDeals = [];
+let activeShoneTab = 'weather';
+
 const ITEM_TEMPLATES = [
     // Tools, Beds & Containers
     { key: 'pickaxe', name: 'Rusty Pickaxe', slots: 4, category: 'tool', value: 45, shopPrice: 80, desc: 'Digs slum walls 3x faster & harvests Slum Scrap/Alloy.' },
@@ -701,22 +673,22 @@ const ITEM_TEMPLATES = [
     { key: 'sleeping_bag', name: 'Sleeping Bag', slots: 3, category: 'bed', tileType: 7, value: 55, shopPrice: 95, desc: 'Equip & click to roll out on the floor. Sleep [E] to save progress.' },
     { key: 'bare_bed', name: 'Barebones Bed', slots: 5, category: 'bed', tileType: 3, value: 110, shopPrice: 180, desc: 'Equip & click to set up a frame bed. Sleep [E] to save & rest.' },
 
-    // Shone Slum Phones (Original vs Crafted)
-    { key: 'shone_original', name: 'Shone (Original)', slots: 1, category: 'phone', value: 950, shopPrice: 1200, desc: 'Pre-fall slum smartphone. Unlocks [P] Weather App, Local Trades & My Deals.' },
-    { key: 'shone_crafted', name: 'Shone (Crafted)', slots: 1, category: 'phone', value: 200, desc: 'Jury-rigged 5L Bottle + Circuit Board phone. Unlocks [P] Weather, Trades & Deals.' },
+    // Shone Slum Phone (Original vs Crafted Knockoff)
+    { key: 'shone_original', name: 'Shone (Original)', slots: 1, category: 'phone', isOriginalPhone: true, value: 950, shopPrice: 1200, desc: 'Factory slum phone (UniverShop: 1200 Ɍ¥, sells for 950 Ɍ¥). Press [P] for Weather, Local Trades & Deals.' },
+    { key: 'shone_knockoff', name: 'Jury-Rigged Shone', slots: 1, category: 'phone', isOriginalPhone: false, value: 200, desc: 'Crafted from Old Circuit Board + 5L Bottle (Worth 200 Ɍ¥). Runs Weather, Local Trades & Deals [P].' },
 
-    // Scavenge-Only Furniture Props (Cannot be bought at shops!)
+    // Scavenge-Only Furniture Props
     { key: 'scrap_table', name: 'Scrap Table', slots: 4, category: 'prop', propSource: 'scavenge', solidBlock: true, value: 60, desc: 'Heavy welded-sheet table (Scavenge only). Hold & click to place.' },
     { key: 'slum_chair', name: 'Slum Chair', slots: 2, category: 'prop', propSource: 'scavenge', solidBlock: false, value: 30, desc: 'Salvaged metal folding chair (Scavenge only). Hold & click to place.' },
     { key: 'worn_rug', name: 'Worn Rug', slots: 2, category: 'prop', propSource: 'scavenge', solidBlock: false, value: 35, desc: 'Frayed woven floor rug (Scavenge only). Makes a cave feel cozy.' },
-    { key: 'storage_crate', name: 'Wooden Storage Crate', slots: 4, category: 'prop', propSource: 'scavenge', solidBlock: true, isStorage: true, value: 75, desc: 'Reinforced crate (Scavenge only). Place down & press [E] to stash up to 12 items.' },
+    { key: 'storage_crate', name: 'Wooden Storage Crate', slots: 4, category: 'prop', propSource: 'scavenge', solidBlock: true, isStorage: true, value: 75, desc: 'Reinforced crate (Scavenge only). Place & press [E] to stash 12 items.' },
 
-    // UniverShop-Exclusive Small Decorative Props (Cannot be found in trash!)
+    // UniverShop-Exclusive Small Decorative Props
     { key: 'oil_lamp', name: 'Oil Lamp', slots: 1, category: 'prop', propSource: 'shop', solidBlock: false, lightRadius: 145, lightStyle: 'oil', value: 40, shopPrice: 65, desc: 'Brass oil lamp (UniverShop). Casts a steady warm amber glow in caves.' },
     { key: 'flickering_candle', name: 'Flickering Candle', slots: 1, category: 'prop', propSource: 'shop', solidBlock: false, lightRadius: 95, lightStyle: 'candle', value: 18, shopPrice: 30, desc: 'Stubby tallow candle (UniverShop). Casts a soft flickering warm light.' },
-    { key: 'potted_weed', name: 'Potted Slum Weed', slots: 1, category: 'prop', propSource: 'shop', solidBlock: false, value: 25, shopPrice: 45, desc: 'Hardy gray-green weed in a tin can (UniverShop). A rare touch of life.' },
+    { key: 'potted_weed', name: 'Potted Slum Weed', slots: 1, category: 'prop', propSource: 'shop', solidBlock: false, value: 25, shopPrice: 45, desc: 'Hardy gray-green weed in a tin can (UniverShop). A touch of life.' },
 
-    // Liquids (Restores Thirst)
+    // Liquids
     { key: 'water', name: 'Murky Water (1L)', slots: 1, category: 'liquid', thirstRestore: 32, hungerRestore: 0, value: 8, shopPrice: 15, desc: 'Drinkable water (+32 Thirst). Can be stored in a 5L Bottle.' },
     { key: 'tea', name: 'Cold Slum Tea', slots: 1, category: 'liquid', thirstRestore: 45, hungerRestore: 5, value: 16, shopPrice: 28, desc: 'Bitter brewed herbs (+45 Thirst, +5 Hunger).' },
     { key: 'shake', name: 'Protein Shake', slots: 2, category: 'liquid', thirstRestore: 55, hungerRestore: 40, value: 65, shopPrice: 110, desc: 'Rare pre-fall liquid (+55 Thirst, +40 Hunger).' },
@@ -728,7 +700,7 @@ const ITEM_TEMPLATES = [
     { key: 'scrap', name: 'Slum Scrap', slots: 2, category: 'solid', value: 14, desc: 'Salvaged metal & wiring for Exchange Brokers.' },
     { key: 'ore', name: 'Compressed Alloy', slots: 2, category: 'solid', value: 34, desc: 'Dense alloy mined from slum walls with a pickaxe.' },
     { key: 'watch', name: 'Broken Gold Watch', slots: 1, category: 'solid', value: 130, desc: 'Pre-fall luxury relic. High exchange value.' },
-    { key: 'circuit', name: 'Old Circuit Board', slots: 2, category: 'solid', value: 95, desc: 'Salvaged tower electronics. Combine with a 5L Bottle to craft a Shone!' },
+    { key: 'circuit', name: 'Old Circuit Board', slots: 2, category: 'solid', value: 95, desc: 'Salvaged tower electronics. Combine with a 5L Bottle at Workbench!' },
 
     // 4 Guns
     { key: 'scrap_pistol', name: 'Scrap Pistol', slots: 2, category: 'gun', ammoKey: 'ammo_scrap_pistol', pellets: 1, spread: 0.04, cooldown: 18, value: 160, shopPrice: 240, desc: 'Handmade single-shot pistol. Uses Scrap Pistol Ammo.' },
@@ -747,16 +719,16 @@ const NPC_FIRST_NAMES = ["Vanya", "Miro", "Sora", "Kael", "Dima", "Zed", "Talia"
 const NPC_LAST_NAMES = ["Ash", "Grime", "Rust", "Fogwalker", "Cinder", "Scrap", "Haze", "Vein", "Dust", "Soot"];
 
 const WANDERER_DIALOGUES = [
-    "Watch out for Density events every few minutes. When the fog thickens, even 90% of warm caves turn cold and aging.",
-    "Aging Caves still have old furniture left behind by whoever vanished, though their dusty beds won't hold you.",
-    "Get your hands on a Shone—either buy an Original at a UniverShop or combine a Circuit Board and a 5L Bottle at a workbench.",
+    "Step inside a warm slum cave if the gray street fog gets too heavy—just avoid the cold Aging Caves.",
     "Save up 50,000 Rubleans and hit a Communication Board. That's the only ticket out of these slums.",
-    "Always sleep in a real bed or sleeping bag to lock in your progress—passing out in the fog costs Rubleans or your best gear."
+    "Every 5 minutes the Density Fog engulfs a district for a full minute. A Shone phone warns you which district gets hit next.",
+    "UniverShops sell original Shone phones for 1200 Rubleans, or you can jury-rig one at a workbench with an Old Circuit Board and a 5L Bottle.",
+    "Always sleep in a bed to lock in your save. If you starve or die in the fog, you wake up at your last save minus 100 Rubleans."
 ];
 
 const BROKER_DIALOGUES = [
-    "Got scrap, furniture, or pre-fall tech? Put it on the scale. Sometimes I keep good chairs or tables for my own corner.",
-    "Fog's shifting between districts today. Check my rare counter if you're lucky—sometimes I let goods go cheap.",
+    "Got scrap, liquid, furniture, or pre-fall tech? Put it on the scale. No credit, only Rubleans.",
+    "Fog's shifting between districts today. Trade fast before the next shift.",
     "Everything from the trash ends up back here eventually. Show me what you dug up."
 ];
 
@@ -767,17 +739,13 @@ const GUNSMITH_DIALOGUES = [
 ];
 
 const UNIVERSHOP_DIALOGUES = [
-    "Original Shone phones, oil lamps, candles, potted slum weeds, beds, and rations—everything to survive the fog.",
-    "An Original Shone runs 1,200 Rubleans, or you can try jury-rigging one at the Crafting bench if you're broke.",
-    "UniverShop rules: pay in Rubleans, pack your 5L bottle, and stay out of Density zones."
+    "Food, water, pickaxes, sleeping bags, oil lamps, candles, weeds, and Original Shone phones—if it keeps you alive, I stock it.",
+    "Need warm light in your dug-out cave? Grab an Oil Lamp or a couple Flickering Candles.",
+    "UniverShop rules: pay in Rubleans, pack your 5L bottle, and check your Shone before crossing districts."
 ];
 
 function getUsedSlots() {
     return inventory.reduce((sum, item) => sum + item.slots, 0);
-}
-
-function hasShonePhone() {
-    return inventory.some(i => i.key === 'shone_original' || i.key === 'shone_crafted');
 }
 
 function addItemToBag(templateKey, customProps = {}) {
@@ -799,8 +767,11 @@ function addItemToBag(templateKey, customProps = {}) {
     return true;
 }
 
-function carveCaveRoom(cx, cy, halfW, halfH, doorDir, isAging = false) {
-    const floorTile = isAging ? 8 : 5;
+function hasShoneInBag() {
+    return inventory.some(i => i.category === 'phone');
+}
+
+function carveCaveRoom(cx, cy, halfW, halfH, doorDir, floorTile = 5) {
     for (let y = cy - halfH; y <= cy + halfH; y++) {
         for (let x = cx - halfW; x <= cx + halfW; x++) {
             if (y > 2 && y < MAP_SIZE - 3 && x > 2 && x < MAP_SIZE - 3) {
@@ -812,16 +783,27 @@ function carveCaveRoom(cx, cy, halfW, halfH, doorDir, isAging = false) {
     else if (doorDir === 'left') worldGrid[cy][cx - halfW - 1] = floorTile;
     else if (doorDir === 'down') worldGrid[cy + halfH + 1][cx] = floorTile;
     else if (doorDir === 'up') worldGrid[cy - halfH - 1][cx] = floorTile;
+}
 
-    caveZones.push({
-        id: `cave_${cx}_${cy}`,
-        minX: cx - halfW,
-        maxX: cx + halfW,
-        minY: cy - halfH,
-        maxY: cy + halfH,
-        isAging,
-        tempCorrupted: false
-    });
+function refreshLocalShoneTrades() {
+    const tradePool = ['pickaxe', 'bottle5l', 'sleeping_bag', 'tincan', 'tea', 'shake', 'watch', 'circuit', 'ammo_scrap_pistol', 'ammo_solid_pistol', 'oil_lamp'];
+    localShoneTrades = [];
+    for (let i = 0; i < 4; i++) {
+        const key = tradePool[Math.floor(Math.random() * tradePool.length)];
+        const tpl = ITEM_TEMPLATES.find(t => t.key === key);
+        const seller = `${NPC_FIRST_NAMES[Math.floor(Math.random() * NPC_FIRST_NAMES.length)]} ${NPC_LAST_NAMES[Math.floor(Math.random() * NPC_LAST_NAMES.length)]}`;
+        const dist = districts[Math.floor(Math.random() * districts.length)];
+        const price = Math.max(10, Math.round((tpl.shopPrice || tpl.value * 1.4) * (0.8 + Math.random() * 0.35)));
+        localShoneTrades.push({
+            id: uidCounter++,
+            seller,
+            districtName: dist ? dist.name : 'Outer Lin',
+            itemKey: tpl.key,
+            itemName: tpl.name,
+            slots: tpl.slots,
+            price
+        });
+    }
 }
 
 function generateSlumWorld() {
@@ -829,18 +811,21 @@ function generateSlumWorld() {
     worldGrid = Array.from({ length: MAP_SIZE }, () => Array(MAP_SIZE).fill(1));
     wallHP = {};
     placedProps = [];
-    caveZones = [];
     activeCrateProp = null;
     npcs = [];
     bullets = [];
     birds = [];
-    rainDrops = [];
-    playerDeals = [];
+    rainDrops = Array.from({ length: 90 }, () => ({
+        x: Math.random() * 1400,
+        y: Math.random() * 900,
+        len: 10 + Math.random() * 10,
+        speed: 9 + Math.random() * 5
+    }));
 
-    // 1. Kien's starting warm Slum Cave at (8, 8) with 1-tile doorway
+    // 1. Kien's starting warm Slum Cave at (8, 8)
     const startX = 8, startY = 8;
-    carveCaveRoom(startX, startY, 2, 2, 'right', false);
-    worldGrid[startY - 1][startX - 1] = 3; // Starting Barebones Bed
+    carveCaveRoom(startX, startY, 2, 2, 'right', 5);
+    worldGrid[startY - 1][startX - 1] = 3; // Barebones Bed
 
     player.x = (startX + 0.5) * TILE_SIZE;
     player.y = (startY + 0.5) * TILE_SIZE;
@@ -852,7 +837,7 @@ function generateSlumWorld() {
     player.equippedId = null;
     currentDistrictKey = '';
 
-    // 2. Carve narrow OUTSIDE Streets (2 tiles wide) across all 4 Districts
+    // 2. Carve OUTSIDE Streets across all 4 Districts
     const streetCols = [12, 24, 38, 50];
     const streetRows = [8, 22, 36, 50];
 
@@ -870,16 +855,15 @@ function generateSlumWorld() {
         }
     });
 
-    // Starter trash pile right outside Kien's 1-tile entrance
     worldGrid[startY + 1][12] = 4;
 
-    // Place Communication Boards (tile 6) on main street intersections
+    // Communication Boards
     worldGrid[7][15] = 6;
     worldGrid[21][41] = 6;
     worldGrid[35][15] = 6;
     worldGrid[49][41] = 6;
 
-    // 3. Carve Slum Caves (Exchange Brokers, UniverShops, Gun Shops)
+    // 3. Carve Active Slum Caves (Exchange Brokers, UniverShops, Gun Shops)
     const presetCaves = [
         { cx: 18, cy: 5, hw: 2, hh: 1, door: 'down', type: 'broker' },
         { cx: 31, cy: 5, hw: 2, hh: 1, door: 'down', type: 'univershop' },
@@ -893,26 +877,26 @@ function generateSlumWorld() {
     ];
 
     presetCaves.forEach((cave, idx) => {
-        carveCaveRoom(cave.cx, cave.cy, cave.hw, cave.hh, cave.door, false);
+        carveCaveRoom(cave.cx, cave.cy, cave.hw, cave.hh, cave.door, 5);
         const npcName = `${NPC_FIRST_NAMES[Math.floor(Math.random() * NPC_FIRST_NAMES.length)]} ${NPC_LAST_NAMES[Math.floor(Math.random() * NPC_LAST_NAMES.length)]}`;
         const homeX = (cave.cx + 0.5) * TILE_SIZE;
         const homeY = (cave.cy + 0.5) * TILE_SIZE;
         if (cave.type === 'broker') {
-            // 30% chance a Broker offers up to 3 rare discounted items
+            // Rare occasion: Exchange Broker offers up to 3 discounted random items
             const rareOffers = [];
-            if (Math.random() < 0.30) {
-                const candidateKeys = ['shone_original', 'pickaxe', 'bottle5l', 'shake', 'watch', 'circuit', 'sleeping_bag', 'oil_lamp', 'ammo_solid_pistol'];
-                candidateKeys.sort(() => Math.random() - 0.5);
+            if (Math.random() < 0.42) {
                 const count = 1 + Math.floor(Math.random() * 3);
+                const pool = ['pickaxe', 'bottle5l', 'sleeping_bag', 'tincan', 'water', 'tea', 'scrap_pistol', 'ammo_scrap_pistol', 'circuit'];
                 for (let r = 0; r < count; r++) {
-                    const tpl = ITEM_TEMPLATES.find(t => t.key === candidateKeys[r]);
-                    if (tpl) {
-                        const baseP = tpl.shopPrice || tpl.value * 2;
-                        rareOffers.push({
-                            key: tpl.key,
-                            price: Math.max(10, Math.floor(baseP * (0.55 + Math.random() * 0.2)))
-                        });
-                    }
+                    const rk = pool[Math.floor(Math.random() * pool.length)];
+                    const tpl = ITEM_TEMPLATES.find(t => t.key === rk);
+                    rareOffers.push({
+                        key: tpl.key,
+                        name: tpl.name,
+                        slots: tpl.slots,
+                        desc: tpl.desc,
+                        cheapPrice: Math.max(8, Math.floor((tpl.shopPrice || tpl.value) * 0.6))
+                    });
                 }
             }
             npcs.push({
@@ -979,54 +963,40 @@ function generateSlumWorld() {
         }
     });
 
-    // 4. Carve AGING SLUM CAVES (Cold, abandoned, unfunctional dusty beds, free furniture props!)
-    const agingCaveDefs = [
-        { cx: 18, cy: 12, hw: 2, hh: 1, door: 'up' },
-        { cx: 31, cy: 18, hw: 2, hh: 1, door: 'down' },
-        { cx: 44, cy: 26, hw: 2, hh: 1, door: 'up' },
-        { cx: 18, cy: 32, hw: 2, hh: 1, door: 'down' },
-        { cx: 31, cy: 40, hw: 2, hh: 1, door: 'up' },
-        { cx: 44, cy: 54, hw: 2, hh: 1, door: 'up' }
+    // 4. Carve AGING SLUM CAVES (Abandoned, cold tile 8, dusty unfunctional bed tile 9, free props for the taking)
+    const agingCaves = [
+        { cx: 18, cy: 13, hw: 2, hh: 1, door: 'up' },
+        { cx: 31, cy: 17, hw: 2, hh: 1, door: 'down' },
+        { cx: 44, cy: 27, hw: 2, hh: 1, door: 'up' },
+        { cx: 18, cy: 45, hw: 2, hh: 1, door: 'down' },
+        { cx: 44, cy: 55, hw: 2, hh: 1, door: 'up' }
     ];
+    const agingPropPool = ['scrap_table', 'slum_chair', 'worn_rug', 'storage_crate'];
 
-    agingCaveDefs.forEach(ac => {
-        carveCaveRoom(ac.cx, ac.cy, ac.hw, ac.hh, ac.door, true);
-        // Place an unfunctional old dusty bed (tile 9)
+    agingCaves.forEach(ac => {
+        carveCaveRoom(ac.cx, ac.cy, ac.hw, ac.hh, ac.door, 8);
+        // Place old dusty unfunctional bed (tile 9)
         worldGrid[ac.cy - ac.hh][ac.cx - ac.hw] = 9;
 
-        // Place 1-2 abandoned furniture props right there for the taking!
-        const lootProps = ['scrap_table', 'slum_chair', 'worn_rug', 'storage_crate'];
-        const pick1 = ITEM_TEMPLATES.find(t => t.key === lootProps[Math.floor(Math.random() * lootProps.length)]);
-        if (pick1) {
-            placedProps.push({
-                id: uidCounter++,
-                tx: ac.cx + ac.hw,
-                ty: ac.cy - ac.hh,
-                key: pick1.key,
-                name: pick1.name,
-                slots: pick1.slots,
-                solidBlock: !!pick1.solidBlock,
-                isStorage: !!pick1.isStorage,
-                storedItems: []
-            });
-        }
-        if (Math.random() < 0.65) {
-            const pick2 = ITEM_TEMPLATES.find(t => t.key === 'slum_chair' || t.key === 'worn_rug');
-            placedProps.push({
-                id: uidCounter++,
-                tx: ac.cx,
-                ty: ac.cy + ac.hh,
-                key: pick2.key,
-                name: pick2.name,
-                slots: pick2.slots,
-                solidBlock: false,
-                isStorage: false,
-                storedItems: []
-            });
-        }
+        // Place 1-2 abandoned props right there for the taking
+        const propKey = agingPropPool[Math.floor(Math.random() * agingPropPool.length)];
+        const tpl = ITEM_TEMPLATES.find(t => t.key === propKey);
+        placedProps.push({
+            id: uidCounter++,
+            tx: ac.cx + ac.hw,
+            ty: ac.cy,
+            key: tpl.key,
+            name: tpl.name,
+            slots: tpl.slots,
+            solidBlock: !!tpl.solidBlock,
+            isStorage: !!tpl.isStorage,
+            lightRadius: 0,
+            lightStyle: null,
+            storedItems: []
+        });
     });
 
-    // 5. Scatter Trash Piles & Street Wanderers along the outside streets
+    // 5. Scatter Trash Piles & Street Wanderers
     const streetTiles = [];
     for (let y = 5; y <= 56; y++) {
         for (let x = 12; x <= 55; x++) {
@@ -1062,7 +1032,7 @@ function generateSlumWorld() {
         });
     }
 
-    // 6. Seed Resource Veins inside diggable slum walls
+    // 6. Seed Resource Veins
     for (let y = 3; y < MAP_SIZE - 3; y++) {
         for (let x = 3; x < MAP_SIZE - 3; x++) {
             if (worldGrid[y][x] === 1 && Math.random() < 0.14) {
@@ -1073,9 +1043,13 @@ function generateSlumWorld() {
 
     inventory = [];
     selectedItemUid = null;
-    WeatherSystem.reset();
-    refreshLocalTrades();
-    // Automatically save initial wake-up checkpoint so death penalty always has a fallback
+    playerShoneDeals = [];
+    refreshLocalShoneTrades();
+    weatherState.activeEvent = null;
+    weatherState.savedCaveSnapshot = [];
+    scheduleNextWeatherEvent(performance.now());
+
+    // Save initial wake-up checkpoint so dying even before first manual sleep has a valid fallback
     saveGameProgress(true);
     checkKienAge();
     updateHUD();
@@ -1085,10 +1059,19 @@ function generateSlumWorld() {
 // 4. SAVE, LOAD & DEATH PENALTY SYSTEM
 // =========================================================================
 function saveGameProgress(silent = false) {
+    // Normalize any temporary Density-affected tiles back to warm cave (5) before saving
+    const gridToSave = worldGrid.map(row => [...row]);
+    if (weatherState.savedCaveSnapshot && weatherState.savedCaveSnapshot.length > 0) {
+        weatherState.savedCaveSnapshot.forEach(pos => {
+            if (gridToSave[pos.y] && gridToSave[pos.y][pos.x] === 8) {
+                gridToSave[pos.y][pos.x] = 5;
+            }
+        });
+    }
+
     const saveData = {
-        worldGrid,
+        worldGrid: gridToSave,
         placedProps,
-        caveZones,
         npcs,
         districts,
         player: {
@@ -1097,20 +1080,16 @@ function saveGameProgress(silent = false) {
             angle: player.angle,
             rubleans: player.rubleans,
             health: 100,
-            hunger: player.hunger,
-            thirst: player.thirst,
+            hunger: Math.max(65, player.hunger),
+            thirst: Math.max(65, player.thirst),
             equippedId: player.equippedId
         },
         inventory,
         uidCounter,
-        userBirthMonth,
-        userBirthDay
+        playerShoneDeals
     };
     localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(saveData));
-    refreshContinueButton();
-    if (!silent) {
-        showToast("Slept soundly. Progress saved!");
-    }
+    if (!silent) refreshContinueButton();
 }
 
 function loadSavedProgress() {
@@ -1120,7 +1099,6 @@ function loadSavedProgress() {
         const data = JSON.parse(raw);
         worldGrid = data.worldGrid;
         placedProps = data.placedProps || [];
-        caveZones = data.caveZones || [];
         activeCrateProp = null;
         npcs = (data.npcs || []).map(n => ({
             homeX: n.x,
@@ -1131,17 +1109,18 @@ function loadSavedProgress() {
         }));
         districts = data.districts;
         Object.assign(player, data.player);
-        player.health = data.player.health || 100;
+        player.health = 100;
         inventory = data.inventory || [];
         uidCounter = data.uidCounter || 1;
-        userBirthMonth = data.userBirthMonth || 12;
-        userBirthDay = data.userBirthDay || 27;
+        playerShoneDeals = data.playerShoneDeals || [];
         wallHP = {};
         bullets = [];
         birds = [];
         currentDistrictKey = '';
-        WeatherSystem.reset();
-        refreshLocalTrades();
+        weatherState.activeEvent = null;
+        weatherState.savedCaveSnapshot = [];
+        scheduleNextWeatherEvent(performance.now());
+        refreshLocalShoneTrades();
         checkKienAge();
         updateHUD();
         return true;
@@ -1150,91 +1129,91 @@ function loadSavedProgress() {
     }
 }
 
-function triggerPlayerDeath(reason) {
-    // Keep current inventory & rubleans, apply death penalty (100 Rubleans or most valuable item)
-    const currentInventory = JSON.parse(JSON.stringify(inventory));
-    let currentRubleans = player.rubleans;
-    let penaltyMsg = '';
+let deathProcessing = false;
+function handlePlayerDeath(causeMsg) {
+    if (deathProcessing) return;
+    deathProcessing = true;
 
-    if (currentRubleans >= 100) {
-        currentRubleans -= 100;
-        penaltyMsg = 'Lost 100 Rubleans.';
-    } else if (currentInventory.length > 0) {
-        let maxIdx = 0;
-        let maxVal = -1;
-        currentInventory.forEach((item, idx) => {
-            const totalVal = (item.value || 0) + (item.storedItems ? item.storedItems.reduce((s, x) => s + (x.value || 0), 0) : 0);
-            if (totalVal > maxVal) {
-                maxVal = totalVal;
-                maxIdx = idx;
-            }
-        });
-        const lostItem = currentInventory.splice(maxIdx, 1)[0];
-        penaltyMsg = `Lost most valuable item: ${lostItem.name}.`;
-    } else {
-        penaltyMsg = 'Had nothing left to lose.';
-    }
-
-    // Close any open modals
+    AudioSystem.setWalking(false);
     invModal.style.display = 'none';
     craftModal.style.display = 'none';
     shoneModal.style.display = 'none';
     talkModal.style.display = 'none';
 
-    // Restore spawn location & world from last saved sleep, but preserve penalized inventory & rubleans
     const raw = localStorage.getItem(SAVE_STORAGE_KEY);
-    if (raw) {
-        try {
-            const data = JSON.parse(raw);
-            worldGrid = data.worldGrid;
-            placedProps = data.placedProps || [];
-            caveZones = data.caveZones || [];
-            player.x = data.player.x;
-            player.y = data.player.y;
-        } catch (e) {}
+    if (!raw) {
+        generateSlumWorld();
+        deathProcessing = false;
+        return;
     }
 
-    inventory = currentInventory;
-    player.rubleans = currentRubleans;
-    if (!inventory.some(i => i.uid === player.equippedId)) {
-        player.equippedId = null;
-    }
+    const saved = JSON.parse(raw);
+    worldGrid = saved.worldGrid;
+    placedProps = saved.placedProps || [];
+    npcs = (saved.npcs || []).map(n => ({
+        homeX: n.x,
+        homeY: n.y,
+        moveTimer: Math.floor(Math.random() * 60),
+        isMoving: n.npcType === 'wanderer',
+        ...n
+    }));
+    districts = saved.districts;
+    player.x = saved.player.x;
+    player.y = saved.player.y;
+    player.angle = saved.player.angle || 0;
     player.health = 100;
-    player.hunger = 65;
-    player.thirst = 65;
-    bullets = [];
-    WeatherSystem.activeEvent = null;
-    restoreCavesAfterDensity();
+    player.hunger = Math.max(70, saved.player.hunger || 80);
+    player.thirst = Math.max(70, saved.player.thirst || 80);
+    player.equippedId = saved.player.equippedId;
+    inventory = saved.inventory || [];
+    player.rubleans = saved.player.rubleans || 0;
+    weatherState.activeEvent = null;
+    weatherState.savedCaveSnapshot = [];
+    scheduleNextWeatherEvent(performance.now());
 
+    // Penalty: 100 Rubleans, or if you don't have 100, lose the most valuable item in your inventory
+    let penaltyNote = '';
+    if (player.rubleans >= 100) {
+        player.rubleans -= 100;
+        penaltyNote = 'Lost 100 Rubleans.';
+    } else if (inventory.length > 0) {
+        let bestIdx = 0;
+        let bestVal = -1;
+        inventory.forEach((item, idx) => {
+            const bonus = item.storedItems ? item.storedItems.reduce((s, x) => s + x.value, 0) : 0;
+            const v = (item.value || 0) + bonus;
+            if (v > bestVal) {
+                bestVal = v;
+                bestIdx = idx;
+            }
+        });
+        const lostItem = inventory.splice(bestIdx, 1)[0];
+        if (player.equippedId === lostItem.uid) player.equippedId = null;
+        penaltyNote = `Couldn't pay 100 Ɍ¥—lost most valuable item: ${lostItem.name}!`;
+    } else {
+        player.rubleans = 0;
+        penaltyNote = 'Woke up empty-handed at your last save.';
+    }
+
+    saveGameProgress(true);
     updateHUD();
-    showToast(`YOU DIED (${reason})! Woke at last sleep. ${penaltyMsg}`);
+    showToast(`YOU DIED (${causeMsg})! Returned to last sleep. ${penaltyNote}`);
+    setTimeout(() => { deathProcessing = false; }, 600);
 }
 
-function getCaveTileAtPlayer() {
+function getPlayerZoneType() {
     const tx = Math.floor(player.x / TILE_SIZE);
     const ty = Math.floor(player.y / TILE_SIZE);
-    if (tx < 0 || ty < 0 || tx >= MAP_SIZE || ty >= MAP_SIZE) return 0;
-    return worldGrid[ty][tx];
-}
-
-function isPlayerInsideWarmCave() {
-    const t = getCaveTileAtPlayer();
-    return t === 5 || t === 3 || t === 7;
-}
-
-function isPlayerInsideAgingCave() {
-    const t = getCaveTileAtPlayer();
-    return t === 8 || t === 9;
-}
-
-function isPlayerInsideAnyCave() {
-    return isPlayerInsideWarmCave() || isPlayerInsideAgingCave();
+    if (tx < 0 || ty < 0 || tx >= MAP_SIZE || ty >= MAP_SIZE) return 'street';
+    const t = worldGrid[ty][tx];
+    if (t === 5 || t === 3 || t === 7) return 'warm_cave';
+    if (t === 8 || t === 9) return 'aging_cave';
+    return 'street';
 }
 
 function updateHUD() {
-    const warmCave = isPlayerInsideWarmCave();
-    const agingCave = isPlayerInsideAgingCave();
-    AudioSystem.syncEnvironment(warmCave || agingCave);
+    const zoneType = getPlayerZoneType();
+    AudioSystem.syncEnvironment(zoneType === 'warm_cave');
 
     const dist = getDistrictAt(player.x, player.y);
     if (dist.name !== currentDistrictKey) {
@@ -1246,10 +1225,10 @@ function updateHUD() {
     document.getElementById('hud-district').textContent = `DISTRICT: ${dist.name.toUpperCase()}`;
 
     const zoneEl = document.getElementById('hud-zone');
-    if (warmCave) {
+    if (zoneType === 'warm_cave') {
         zoneEl.textContent = 'INDOOR: SLUM CAVE (WARM)';
         zoneEl.className = 'hud-zone zone-cave';
-    } else if (agingCave) {
+    } else if (zoneType === 'aging_cave') {
         zoneEl.textContent = 'INDOOR: AGING CAVE (COLD / WEIRD)';
         zoneEl.className = 'hud-zone zone-aging';
     } else {
@@ -1257,27 +1236,23 @@ function updateHUD() {
         zoneEl.className = 'hud-zone zone-street';
     }
 
-    // Active Weather / Density HUD Alert
     const alertEl = document.getElementById('hud-weather-alert');
-    if (WeatherSystem.activeEvent) {
-        const evDist = districts[WeatherSystem.activeEvent.districtIdx];
-        const secs = Math.max(0, Math.ceil(WeatherSystem.activeEvent.remainingSec));
+    if (weatherState.activeEvent) {
+        const evDist = districts[weatherState.activeEvent.districtIndex];
+        const secsLeft = Math.max(0, Math.ceil((weatherState.activeEvent.endsAt - performance.now()) / 1000));
         alertEl.style.display = 'block';
-        if (WeatherSystem.activeEvent.type === 'density') {
+        if (weatherState.activeEvent.type === 'DENSITY') {
             alertEl.style.borderColor = '#c94a4a';
             alertEl.style.color = '#ff9e8e';
-            alertEl.textContent = `DENSITY FOG IN ${evDist.name.toUpperCase()} (${secs}s)`;
+            alertEl.textContent = `DENSITY FOG IN ${evDist.name.toUpperCase()} (${secsLeft}s)`;
         } else {
             alertEl.style.borderColor = '#4b8ec9';
-            alertEl.style.color = '#9ed0ff';
-            alertEl.textContent = `WATCH OUT FOR RAIN IN ${evDist.name.toUpperCase()} (${secs}s)`;
+            alertEl.style.color = '#bfe6ff';
+            alertEl.textContent = `HEAVY RAIN IN ${evDist.name.toUpperCase()} (${secsLeft}s)`;
         }
     } else {
         alertEl.style.display = 'none';
     }
-
-    // Shone Phone HUD Button visibility
-    document.getElementById('btn-open-shone').style.display = hasShonePhone() ? 'inline-block' : 'none';
 
     document.getElementById('hud-rubleans').textContent = player.rubleans.toLocaleString();
     document.getElementById('hud-slots').textContent = `${getUsedSlots()}/${MAX_SLOTS}`;
@@ -1285,6 +1260,11 @@ function updateHUD() {
     document.getElementById('bar-health').style.width = `${Math.max(0, Math.min(100, player.health))}%`;
     document.getElementById('bar-hunger').style.width = `${Math.max(0, Math.min(100, player.hunger))}%`;
     document.getElementById('bar-thirst').style.width = `${Math.max(0, Math.min(100, player.thirst))}%`;
+
+    const shoneBtn = document.getElementById('btn-open-shone');
+    if (shoneBtn) {
+        shoneBtn.style.display = hasShoneInBag() ? 'inline-block' : 'none';
+    }
 
     const eq = inventory.find(i => i.uid === player.equippedId);
     if (eq && eq.category === 'gun') {
@@ -1321,7 +1301,7 @@ function placeEquippedBed(bedItem) {
     if (tx <= 1 || ty <= 1 || tx >= MAP_SIZE - 2 || ty >= MAP_SIZE - 2) return;
     const tile = worldGrid[ty][tx];
 
-    if (tile !== 5 && tile !== 8 && tile !== 0) {
+    if (tile !== 5 && tile !== 0 && tile !== 8) {
         showToast("Clear floor space required to set down a bed!");
         return;
     }
@@ -1341,7 +1321,7 @@ function placeEquippedProp(propItem) {
     if (tx <= 1 || ty <= 1 || tx >= MAP_SIZE - 2 || ty >= MAP_SIZE - 2) return;
     const tile = worldGrid[ty][tx];
 
-    if (tile !== 5 && tile !== 8 && tile !== 0) {
+    if (tile !== 5 && tile !== 0 && tile !== 8) {
         showToast("Clear floor space required to place furniture/decor!");
         return;
     }
@@ -1351,7 +1331,7 @@ function placeEquippedProp(propItem) {
     const isSmallDecor = (propItem.slots === 1);
 
     if (existingHere.length > 0 && !(hasTableOrRug && isSmallDecor && existingHere.length === 1)) {
-        showToast("Space already occupied! (You can set lamps, candles & weeds on a Scrap Table or Worn Rug)");
+        showToast("Space already occupied! (Lamps, candles & weeds can sit on a Scrap Table or Worn Rug)");
         return;
     }
 
@@ -1372,10 +1352,7 @@ function placeEquippedProp(propItem) {
     inventory = inventory.filter(i => i.uid !== propItem.uid);
     player.equippedId = null;
     updateHUD();
-    const hint = propItem.isStorage
-        ? 'Press [E] to stash items inside, or pick up when empty.'
-        : 'Press [E] near it to pick it back up into your bag.';
-    showToast(`Placed ${propItem.name}! ${hint}`);
+    showToast(`Placed ${propItem.name}! Press [E] near it to ${propItem.isStorage ? 'open stash' : 'pick it back up'}.`);
 }
 
 function fireEquippedGun(gun) {
@@ -1471,7 +1448,6 @@ function interactNearby() {
     const ptx = Math.floor(player.x / TILE_SIZE);
     const pty = Math.floor(player.y / TILE_SIZE);
 
-    // Check adjacent placed props (Storage Crates or picking up furniture/decor, including Aging Cave props!)
     for (let i = placedProps.length - 1; i >= 0; i--) {
         const prop = placedProps[i];
         if (prop.shopOwned || prop.brokerOwned) continue;
@@ -1503,14 +1479,15 @@ function interactNearby() {
                 return;
             }
             if (tile === 9) {
-                showToast("This bed is too old, dusty, and rotted to sleep in...");
+                showToast("This old bed is covered in thick gray dust—completely unfunctional.");
                 return;
             }
             if (tile === 3 || tile === 7) {
                 AudioSystem.playSFX('sleep');
-                player.health = Math.min(100, player.health + 25);
-                saveGameProgress(false);
-                updateHUD();
+                player.health = 100;
+                saveGameProgress();
+                const bedLabel = tile === 3 ? 'Barebones Bed' : 'Sleeping Bag';
+                showToast(`Slept in ${bedLabel}. Health restored & progress saved!`);
                 return;
             }
         }
@@ -1581,9 +1558,9 @@ function closeInventory() {
 
 function renderInventoryUI() {
     invGridEl.innerHTML = '';
-    const usedSlots = getUsedSlots();
+    let slotsOccupied = 0;
 
-    // Render each item as ONE persistent rectangle spanning its slot size!
+    // Render each multi-slot item as ONE persistent rectangle spanning its slots!
     inventory.forEach(item => {
         const block = document.createElement('div');
         block.className = 'grid-cell occupied' + (item.uid === selectedItemUid ? ' selected' : '');
@@ -1595,19 +1572,16 @@ function renderInventoryUI() {
         const ammoTag = item.category === 'ammo' ? ` (${item.count})` : '';
         const eqTag = player.equippedId === item.uid ? '★ ' : '';
 
-        block.innerHTML = `
-            <span class="slot-badge">${item.slots}s</span>
-            <strong>${eqTag}${item.name}${ammoTag}${storageTag}</strong>
-        `;
+        block.innerHTML = `<span class="slot-badge">${item.slots}s</span><strong>${eqTag}${item.name}${ammoTag}${storageTag}</strong>`;
         block.addEventListener('click', () => {
             selectedItemUid = item.uid;
             renderInventoryUI();
         });
         invGridEl.appendChild(block);
+        slotsOccupied += item.slots;
     });
 
-    // Render remaining empty 1-slot cells
-    for (let empty = usedSlots; empty < MAX_SLOTS; empty++) {
+    for (let empty = slotsOccupied; empty < MAX_SLOTS; empty++) {
         const cell = document.createElement('div');
         cell.className = 'grid-cell';
         cell.innerHTML = `<span style="color:#333;">·</span>`;
@@ -1617,7 +1591,7 @@ function renderInventoryUI() {
     inspectorActions.innerHTML = '';
     const sel = inventory.find(i => i.uid === selectedItemUid);
     if (!sel) {
-        inspectorDesc.textContent = `Slots used: ${usedSlots}/${MAX_SLOTS}. Tap an item rectangle to use, equip, pack into a 5L Bottle, or drop.`;
+        inspectorDesc.textContent = `Slots used: ${getUsedSlots()}/${MAX_SLOTS}. Tap an item block to use, equip, bottle, or drop.`;
         return;
     }
 
@@ -1660,7 +1634,7 @@ function renderInventoryUI() {
         inspectorActions.appendChild(useBtn);
     }
 
-    if (sel.category !== 'ammo') {
+    if (sel.category !== 'ammo' && sel.category !== 'phone') {
         const eqBtn = document.createElement('button');
         eqBtn.className = 'action-mini-btn';
         eqBtn.textContent = player.equippedId === sel.uid ? 'UNEQUIP' : 'HOLD IN HANDS';
@@ -1734,7 +1708,7 @@ document.getElementById('btn-open-inv').addEventListener('click', openInventory)
 document.getElementById('close-inv-btn').addEventListener('click', closeInventory);
 
 // =========================================================================
-// 7. CRAFTING SYSTEM (COMBINE 2 ASSETS)
+// 7. CRAFTING WORKBENCH (COMBINE 2 ASSETS INTO 1)
 // =========================================================================
 const craftModal = document.getElementById('craft-modal');
 const craftSlotAEl = document.getElementById('craft-slot-a');
@@ -1742,123 +1716,95 @@ const craftSlotBEl = document.getElementById('craft-slot-b');
 const craftPreviewEl = document.getElementById('craft-preview');
 const craftBagListEl = document.getElementById('craft-bag-list');
 
-let craftUidA = null;
-let craftUidB = null;
+let craftSlotA = null;
+let craftSlotB = null;
 
 const CRAFT_RECIPES = [
     {
         ingredients: ['circuit', 'bottle5l'],
-        resultKey: 'shone_crafted',
-        label: 'Shone (Crafted) [200 Ɍ¥ value] — Jury-rigged slum phone using a 5L bottle casing & circuit board.'
+        resultKey: 'shone_knockoff',
+        label: 'Jury-Rigged Shone (Worth 200 Ɍ¥ — runs Weather, Local Trades & Deals)'
     },
     {
         ingredients: ['tea', 'bottle5l'],
         resultKey: 'water',
-        label: 'Murky Water (1L) — Filtering Cold Slum Tea through a 5L bottle yields plain 1L murky water. What an exchange...'
+        label: 'Murky Water (1L) (Filtered through a 5L Bottle... what an exchange)'
     },
     {
         ingredients: ['scrap', 'ore'],
         resultKey: 'pickaxe',
-        label: 'Rusty Pickaxe — Rivet Slum Scrap and Compressed Alloy into a mining tool.'
+        label: 'Rusty Pickaxe (Forged from Slum Scrap + Compressed Alloy)'
     },
     {
-        ingredients: ['worn_rug', 'worn_rug'],
+        ingredients: ['worn_rug', 'scrap'],
         resultKey: 'sleeping_bag',
-        label: 'Sleeping Bag — Stitch two Worn Rugs together into a rollable bed.'
+        label: 'Sleeping Bag (Stitched from a Worn Rug + Slum Scrap)'
     },
     {
         ingredients: ['scrap_table', 'scrap'],
         resultKey: 'storage_crate',
-        label: 'Wooden Storage Crate — Reinforce a Scrap Table with Slum Scrap into a 12-item stash crate.'
+        label: 'Wooden Storage Crate (Reinforced Scrap Table + Slum Scrap)'
     },
     {
         ingredients: ['water', 'jerky'],
         resultKey: 'tincan',
-        label: 'Canned Beans — Rehydrate Mystery Jerky into a hearty meal.'
+        label: 'Canned Beans (Rehydrated Mystery Jerky + Murky Water)'
     }
 ];
 
-function findRecipeMatch(itemA, itemB) {
+function findMatchingRecipe(itemA, itemB) {
     if (!itemA || !itemB) return null;
-    for (const r of CRAFT_RECIPES) {
-        const [i1, i2] = r.ingredients;
-        if ((itemA.key === i1 && itemB.key === i2) || (itemA.key === i2 && itemB.key === i1)) {
-            return r;
-        }
-    }
-    return null;
+    const pair = [itemA.key, itemB.key].sort();
+    return CRAFT_RECIPES.find(r => {
+        const req = [...r.ingredients].sort();
+        return req[0] === pair[0] && req[1] === pair[1];
+    }) || null;
 }
 
-function openCrafting() {
-    craftUidA = null;
-    craftUidB = null;
+function openCraftingModal() {
+    craftSlotA = null;
+    craftSlotB = null;
     craftModal.style.display = 'flex';
     renderCraftingUI();
 }
 
-function closeCrafting() {
-    craftModal.style.display = 'none';
-}
-
 function renderCraftingUI() {
-    const itemA = inventory.find(i => i.uid === craftUidA);
-    const itemB = inventory.find(i => i.uid === craftUidB);
+    craftSlotAEl.textContent = craftSlotA ? `SLOT A: ${craftSlotA.name}` : 'SLOT A: [Empty]';
+    craftSlotAEl.className = 'craft-slot-box' + (craftSlotA ? ' filled' : '');
 
-    if (itemA) {
-        craftSlotAEl.textContent = `SLOT A: ${itemA.name}`;
-        craftSlotAEl.classList.add('filled');
-    } else {
-        craftSlotAEl.textContent = 'SLOT A: [Empty]';
-        craftSlotAEl.classList.remove('filled');
-    }
+    craftSlotBEl.textContent = craftSlotB ? `SLOT B: ${craftSlotB.name}` : 'SLOT B: [Empty]';
+    craftSlotBEl.className = 'craft-slot-box' + (craftSlotB ? ' filled' : '');
 
-    if (itemB) {
-        craftSlotBEl.textContent = `SLOT B: ${itemB.name}`;
-        craftSlotBEl.classList.add('filled');
+    const recipe = findMatchingRecipe(craftSlotA, craftSlotB);
+    if (!craftSlotA || !craftSlotB) {
+        craftPreviewEl.textContent = 'Select 2 items from your bag below to combine...';
+    } else if (recipe) {
+        craftPreviewEl.textContent = `VALID COMBINATION -> ${recipe.label}`;
     } else {
-        craftSlotBEl.textContent = 'SLOT B: [Empty]';
-        craftSlotBEl.classList.remove('filled');
-    }
-
-    if (itemA && itemB) {
-        const match = findRecipeMatch(itemA, itemB);
-        if (match) {
-            craftPreviewEl.style.color = '#80e27e';
-            craftPreviewEl.textContent = `RESULT: ${match.label}`;
-        } else {
-            craftPreviewEl.style.color = '#e08275';
-            craftPreviewEl.textContent = `NO VALID COMBINATION for ${itemA.name} + ${itemB.name}.`;
-        }
-    } else {
-        craftPreviewEl.style.color = '#c9b87a';
-        craftPreviewEl.textContent = 'Pick two items below to test a combination...';
+        craftPreviewEl.textContent = `No known combination for ${craftSlotA.name} + ${craftSlotB.name}.`;
     }
 
     craftBagListEl.innerHTML = '';
     if (inventory.length === 0) {
-        craftBagListEl.innerHTML = `<div style="color:#666; font-size:0.8rem;">Your bag is empty.</div>`;
+        craftBagListEl.innerHTML = `<div style="color:#666; font-size:0.8rem;">Bag is empty.</div>`;
         return;
     }
 
     inventory.forEach(item => {
-        const isSelected = (item.uid === craftUidA || item.uid === craftUidB);
+        const isSelected = (craftSlotA && craftSlotA.uid === item.uid) || (craftSlotB && craftSlotB.uid === item.uid);
         const row = document.createElement('div');
         row.className = 'exchange-row';
         row.innerHTML = `
             <span>${item.name} (${item.slots}s)</span>
-            <button class="action-mini-btn">${isSelected ? 'SELECTED' : 'SELECT'}</button>
+            <button class="action-mini-btn">${isSelected ? 'SELECTED' : 'LOAD'}</button>
         `;
+        row.querySelector('button').disabled = isSelected;
         row.querySelector('button').onclick = () => {
-            if (item.uid === craftUidA) {
-                craftUidA = null;
-            } else if (item.uid === craftUidB) {
-                craftUidB = null;
-            } else if (!craftUidA) {
-                craftUidA = item.uid;
-            } else if (!craftUidB) {
-                craftUidB = item.uid;
-            } else {
-                craftUidB = item.uid;
+            if (!craftSlotA) craftSlotA = item;
+            else if (!craftSlotB) craftSlotB = item;
+            else {
+                craftSlotA = craftSlotB;
+                craftSlotB = item;
             }
             renderCraftingUI();
         };
@@ -1867,265 +1813,213 @@ function renderCraftingUI() {
 }
 
 document.getElementById('btn-do-craft').addEventListener('click', () => {
-    const itemA = inventory.find(i => i.uid === craftUidA);
-    const itemB = inventory.find(i => i.uid === craftUidB);
-    if (!itemA || !itemB) {
-        showToast("Select 2 items first!");
+    const recipe = findMatchingRecipe(craftSlotA, craftSlotB);
+    if (!recipe) {
+        showToast("Those two assets cannot be combined!");
         return;
     }
-    const match = findRecipeMatch(itemA, itemB);
-    if (!match) {
-        showToast("Those two items cannot be combined.");
-        return;
-    }
-    const resultTpl = ITEM_TEMPLATES.find(t => t.key === match.resultKey);
-    const freedSlots = itemA.slots + itemB.slots;
+    const resultTpl = ITEM_TEMPLATES.find(t => t.key === recipe.resultKey);
+    const freedSlots = craftSlotA.slots + craftSlotB.slots;
     if (getUsedSlots() - freedSlots + resultTpl.slots > MAX_SLOTS) {
-        showToast("Not enough bag space for crafted item!");
+        showToast("Not enough bag space for the crafted item!");
         return;
     }
 
-    inventory = inventory.filter(i => i.uid !== itemA.uid && i.uid !== itemB.uid);
-    if (player.equippedId === itemA.uid || player.equippedId === itemB.uid) {
-        player.equippedId = null;
-    }
-    addItemToBag(resultTpl.key);
-    craftUidA = null;
-    craftUidB = null;
-    updateHUD();
+    const uidA = craftSlotA.uid;
+    const uidB = craftSlotB.uid;
+    inventory = inventory.filter(i => i.uid !== uidA && i.uid !== uidB);
+    if (player.equippedId === uidA || player.equippedId === uidB) player.equippedId = null;
+
+    addItemToBag(recipe.resultKey);
+    craftSlotA = null;
+    craftSlotB = null;
     renderCraftingUI();
     showToast(`Crafted ${resultTpl.name}!`);
 });
 
 document.getElementById('btn-clear-craft').addEventListener('click', () => {
-    craftUidA = null;
-    craftUidB = null;
+    craftSlotA = null;
+    craftSlotB = null;
     renderCraftingUI();
 });
 
-document.getElementById('btn-open-craft').addEventListener('click', openCrafting);
-document.getElementById('close-craft-btn').addEventListener('click', closeCrafting);
+document.getElementById('btn-open-craft').addEventListener('click', openCraftingModal);
+document.getElementById('close-craft-btn').addEventListener('click', () => {
+    craftModal.style.display = 'none';
+});
 
 // =========================================================================
 // 8. SHONE SLUM PHONE (WEATHER APP, LOCAL TRADES & MY DEALS)
 // =========================================================================
 const shoneModal = document.getElementById('shone-modal');
-const shoneBodyEl = document.getElementById('shone-body');
-const shoneTitleEl = document.getElementById('shone-title');
+const shoneBody = document.getElementById('shone-body');
+const shoneTitle = document.getElementById('shone-title');
 
 function openShonePhone() {
-    if (!hasShonePhone()) {
-        showToast("You don't have a Shone! Buy an Original at a UniverShop or craft one (Circuit Board + 5L Bottle).");
+    if (!hasShoneInBag()) {
+        showToast("You don't have a Shone phone! Buy an Original at a UniverShop or craft one.");
         return;
     }
-    const isOriginal = inventory.some(i => i.key === 'shone_original');
-    shoneTitleEl.textContent = isOriginal ? 'SHONE OS (ORIGINAL) // SLUM NETWORK' : 'SHONE OS (CRAFTED) // SLUM NETWORK';
+    const hasOrig = inventory.some(i => i.key === 'shone_original');
+    shoneTitle.textContent = hasOrig ? 'SHONE OS [ORIGINAL] // SLUM NETWORK' : 'SHONE OS [JURY-RIGGED] // SLUM NETWORK';
     shoneModal.style.display = 'flex';
     renderShoneTab();
 }
 
-function closeShonePhone() {
-    shoneModal.style.display = 'none';
+function renderShoneTab() {
+    document.querySelectorAll('.shone-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === activeShoneTab);
+    });
+
+    if (activeShoneTab === 'weather') {
+        const nextDist = districts[weatherState.nextDistrictIndex] || districts[0];
+        const secsToNext = Math.max(0, Math.ceil((weatherState.nextEventAt - performance.now()) / 1000));
+        const mins = Math.floor(secsToNext / 60);
+        const remSecs = String(secsToNext % 60).padStart(2, '0');
+
+        let activeHtml = `<div style="color:#888; margin-bottom:10px;">Current Sky: Calm gray slum haze.</div>`;
+        if (weatherState.activeEvent) {
+            const actDist = districts[weatherState.activeEvent.districtIndex];
+            const actLeft = Math.max(0, Math.ceil((weatherState.activeEvent.endsAt - performance.now()) / 1000));
+            if (weatherState.activeEvent.type === 'DENSITY') {
+                activeHtml = `<div style="color:#ff7b7b; font-weight:bold; margin-bottom:10px;">ACTIVE ALERT: DENSITY FOG attacking ${actDist.name.toUpperCase()} (${actLeft}s left)!</div>`;
+            } else {
+                activeHtml = `<div style="color:#7cc4ff; font-weight:bold; margin-bottom:10px;">ACTIVE ALERT: Heavy Rain over ${actDist.name.toUpperCase()} (${actLeft}s left).</div>`;
+            }
+        }
+
+        const forecastLine = weatherState.nextType === 'DENSITY'
+            ? `<div style="color:#ffb74d; font-weight:bold;">Next district to be Engulfed: ${nextDist.name.toUpperCase()}</div>
+               <div style="color:#aaa; font-size:0.8rem; margin-top:4px;">Event Type: DENSITY FOG (Uninhabitable — 90% of slum caves turn cold & aging!)</div>`
+            : `<div style="color:#81d4fa; font-weight:bold;">Watch out for rain in ${nextDist.name.toUpperCase()}</div>
+               <div style="color:#aaa; font-size:0.8rem; margin-top:4px;">Event Type: Simple Slum Rain</div>`;
+
+        shoneBody.innerHTML = `
+            <div style="font-size:0.75rem; color:#6ec6ff; margin-bottom:6px;">[SLUM METEOROLOGY FEED]</div>
+            ${activeHtml}
+            <div style="background:#161b20; border:1px solid #3c4d5c; padding:10px;">
+                ${forecastLine}
+                <div style="color:#888; font-size:0.78rem; margin-top:8px;">ETA: ${mins}:${remSecs}</div>
+            </div>
+        `;
+    } else if (activeShoneTab === 'trades') {
+        shoneBody.innerHTML = `<div style="font-size:0.78rem; color:#999; margin-bottom:8px;">LOCAL TRADES (Live listings across the slums):</div>`;
+        const list = document.createElement('div');
+        list.className = 'exchange-list';
+
+        if (localShoneTrades.length === 0) {
+            list.innerHTML = `<div style="color:#666;">No active trades right now.</div>`;
+        } else {
+            localShoneTrades.forEach(tr => {
+                const row = document.createElement('div');
+                row.className = 'exchange-row';
+                row.innerHTML = `
+                    <span><strong>${tr.itemName}</strong> (${tr.slots}s)<br><span style="color:#888;">${tr.seller} • ${tr.districtName}</span></span>
+                    <button class="action-mini-btn">BUY (${tr.price} Ɍ¥)</button>
+                `;
+                row.querySelector('button').onclick = () => {
+                    if (player.rubleans < tr.price) {
+                        showToast(`Need ${tr.price} Rubleans for this trade!`);
+                        return;
+                    }
+                    if (addItemToBag(tr.itemKey)) {
+                        player.rubleans -= tr.price;
+                        AudioSystem.playSFX('money');
+                        localShoneTrades = localShoneTrades.filter(x => x.id !== tr.id);
+                        updateHUD();
+                        renderShoneTab();
+                        showToast(`Bought ${tr.itemName} via Shone Local Trades!`);
+                    }
+                };
+                list.appendChild(row);
+            });
+        }
+
+        const refreshBtn = document.createElement('button');
+        refreshBtn.className = 'action-mini-btn';
+        refreshBtn.style.marginTop = '8px';
+        refreshBtn.textContent = 'REFRESH LISTINGS';
+        refreshBtn.onclick = () => {
+            refreshLocalShoneTrades();
+            renderShoneTab();
+        };
+
+        shoneBody.appendChild(list);
+        shoneBody.appendChild(refreshBtn);
+    } else if (activeShoneTab === 'deals') {
+        shoneBody.innerHTML = `<div style="font-size:0.78rem; color:#999; margin-bottom:8px;">POST A DEAL (List an item from your bag for slum buyers):</div>`;
+
+        if (playerShoneDeals.length > 0) {
+            const activeBox = document.createElement('div');
+            activeBox.style.cssText = 'margin-bottom:10px; padding:8px; background:#151d16; border:1px solid #48694c;';
+            activeBox.innerHTML = `<div style="font-size:0.75rem; color:#80e27e; margin-bottom:4px;">YOUR ACTIVE LISTINGS:</div>`;
+            playerShoneDeals.forEach(d => {
+                const line = document.createElement('div');
+                line.style.cssText = 'display:flex; justify-content:space-between; align-items:center; font-size:0.78rem; margin-top:4px;';
+                line.innerHTML = `<span>${d.item.name} — <strong>${d.askPrice} Ɍ¥</strong></span><button class="action-mini-btn">CANCEL</button>`;
+                line.querySelector('button').onclick = () => {
+                    if (getUsedSlots() + d.item.slots > MAX_SLOTS) {
+                        showToast("Not enough bag slots to take listing down!");
+                        return;
+                    }
+                    inventory.push(d.item);
+                    playerShoneDeals = playerShoneDeals.filter(x => x.id !== d.id);
+                    updateHUD();
+                    renderShoneTab();
+                };
+                activeBox.appendChild(line);
+            });
+            shoneBody.appendChild(activeBox);
+        }
+
+        const list = document.createElement('div');
+        list.className = 'exchange-list';
+        const sellable = inventory.filter(i => i.category !== 'phone');
+        if (sellable.length === 0) {
+            list.innerHTML = `<div style="color:#666;">No other items in bag to list.</div>`;
+        } else {
+            sellable.forEach(item => {
+                const askPrice = Math.round(item.value * 1.35);
+                const row = document.createElement('div');
+                row.className = 'exchange-row';
+                row.innerHTML = `
+                    <span>${item.name} (Est. ${item.value} Ɍ¥)</span>
+                    <button class="action-mini-btn">POST FOR ${askPrice} Ɍ¥</button>
+                `;
+                row.querySelector('button').onclick = () => {
+                    playerShoneDeals.push({
+                        id: uidCounter++,
+                        item: { ...item },
+                        askPrice,
+                        expiresAt: performance.now() + 18000 + Math.random() * 20000
+                    });
+                    inventory = inventory.filter(i => i.uid !== item.uid);
+                    if (player.equippedId === item.uid) player.equippedId = null;
+                    updateHUD();
+                    renderShoneTab();
+                    showToast(`Posted ${item.name} on Shone Deals for ${askPrice} Ɍ¥!`);
+                };
+                list.appendChild(row);
+            });
+        }
+        shoneBody.appendChild(list);
+    }
 }
 
 document.querySelectorAll('.shone-tab').forEach(btn => {
     btn.addEventListener('click', () => {
-        document.querySelectorAll('.shone-tab').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
         activeShoneTab = btn.dataset.tab;
         renderShoneTab();
     });
 });
 
-function renderShoneTab() {
-    shoneBodyEl.innerHTML = '';
-
-    if (activeShoneTab === 'weather') {
-        const nextEv = WeatherSystem.nextEvent || WeatherSystem.pickRandomEvent();
-        const nextDist = districts[nextEv.districtIdx] || districts[0];
-        const minsLeft = Math.floor(Math.max(0, WeatherSystem.timerSec) / 60);
-        const secsLeft = Math.floor(Math.max(0, WeatherSystem.timerSec) % 60);
-
-        let activeHtml = `<div style="color:#80e27e; margin-bottom:10px;">CURRENT STATUS: All districts breathable.</div>`;
-        if (WeatherSystem.activeEvent) {
-            const actDist = districts[WeatherSystem.activeEvent.districtIdx] || districts[0];
-            const rem = Math.ceil(WeatherSystem.activeEvent.remainingSec);
-            if (WeatherSystem.activeEvent.type === 'density') {
-                activeHtml = `<div style="color:#ff8a80; border:1px solid #8f3d2e; padding:8px; margin-bottom:10px;">
-                    <strong>ACTIVE DENSITY EVENT (${rem}s left):</strong><br>
-                    ${actDist.name.toUpperCase()} is uninhabitable! 90% of caves inside have turned into cold Aging Caves.
-                </div>`;
-            } else {
-                activeHtml = `<div style="color:#82b1ff; border:1px solid #3c6996; padding:8px; margin-bottom:10px;">
-                    <strong>ACTIVE WEATHER (${rem}s left):</strong><br>
-                    Watch out for rain in ${actDist.name}.
-                </div>`;
-            }
-        }
-
-        const forecastLabel = nextEv.type === 'density'
-            ? `<span style="color:#ff8a80;">DENSITY FOG (Lethal 60s Event)</span>`
-            : `<span style="color:#82b1ff;">Watch out for rain in ${nextDist.name}</span>`;
-
-        shoneBodyEl.innerHTML = `
-            ${activeHtml}
-            <div style="border-top:1px dashed #3a3a3a; padding-top:8px;">
-                <div style="color:#999; font-size:0.75rem;">SLUM METEOROLOGY FORECAST:</div>
-                <div style="margin-top:4px;">Next Event Type: ${forecastLabel}</div>
-                <div style="margin-top:4px; font-size:0.95rem; color:#ffd54f;">
-                    Next district to be Engulfed: <strong>${nextDist.name}</strong>
-                </div>
-                <div style="margin-top:6px; color:#aaa; font-size:0.8rem;">
-                    Time until next event: ${minsLeft}m ${secsLeft < 10 ? '0' : ''}${secsLeft}s
-                </div>
-            </div>
-        `;
-    } else if (activeShoneTab === 'trades') {
-        const header = document.createElement('div');
-        header.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;';
-        header.innerHTML = `<span style="font-size:0.78rem; color:#aaa;">LOCAL SLUM TRADES:</span>`;
-        const refBtn = document.createElement('button');
-        refBtn.className = 'action-mini-btn';
-        refBtn.textContent = 'REFRESH SIGNAL';
-        refBtn.onclick = () => {
-            refreshLocalTrades();
-            renderShoneTab();
-        };
-        header.appendChild(refBtn);
-        shoneBodyEl.appendChild(header);
-
-        localTrades.forEach(tr => {
-            const offerTpl = ITEM_TEMPLATES.find(t => t.key === tr.offerKey);
-            const wantTpl = ITEM_TEMPLATES.find(t => t.key === tr.wantKey);
-            if (!offerTpl || !wantTpl) return;
-
-            const row = document.createElement('div');
-            row.className = 'exchange-row';
-            row.style.marginBottom = '6px';
-            row.innerHTML = `
-                <div>
-                    <div style="color:#bfe6ff; font-size:0.75rem;">${tr.seller}</div>
-                    <div>Gives: <strong>${offerTpl.name}</strong> | Wants: <span style="color:#ffd54f;">${wantTpl.name}</span></div>
-                </div>
-                <button class="action-mini-btn">TRADE</button>
-            `;
-            row.querySelector('button').onclick = () => {
-                const matchingIdx = inventory.findIndex(i => i.key === tr.wantKey);
-                if (matchingIdx === -1) {
-                    showToast(`You need ${wantTpl.name} in your bag for this trade!`);
-                    return;
-                }
-                const givenItem = inventory[matchingIdx];
-                if (getUsedSlots() - givenItem.slots + offerTpl.slots > MAX_SLOTS) {
-                    showToast("Not enough bag slots to receive traded item!");
-                    return;
-                }
-                inventory.splice(matchingIdx, 1);
-                if (player.equippedId === givenItem.uid) player.equippedId = null;
-                addItemToBag(offerTpl.key);
-                localTrades = localTrades.filter(x => x.id !== tr.id);
-                updateHUD();
-                renderShoneTab();
-                showToast(`Traded ${wantTpl.name} for ${offerTpl.name} via Shone!`);
-            };
-            shoneBodyEl.appendChild(row);
-        });
-    } else if (activeShoneTab === 'deals') {
-        const intro = document.createElement('div');
-        intro.style.cssText = 'font-size:0.78rem; color:#aaa; margin-bottom:8px;';
-        intro.textContent = 'POST A DEAL TO THE SLUM NETWORK (Scavengers will buy your listed items for Rubleans):';
-        shoneBodyEl.appendChild(intro);
-
-        if (playerDeals.length > 0) {
-            const activeTitle = document.createElement('div');
-            activeTitle.style.cssText = 'font-size:0.75rem; color:#80e27e; margin-bottom:4px;';
-            activeTitle.textContent = 'YOUR ACTIVE LISTINGS:';
-            shoneBodyEl.appendChild(activeTitle);
-
-            playerDeals.forEach(deal => {
-                const row = document.createElement('div');
-                row.className = 'exchange-row';
-                row.style.marginBottom = '6px';
-                row.innerHTML = `
-                    <span>${deal.item.name} — Listed for <strong>${deal.askPrice} Ɍ¥</strong></span>
-                    <button class="action-mini-btn">CANCEL</button>
-                `;
-                row.querySelector('button').onclick = () => {
-                    if (getUsedSlots() + deal.item.slots > MAX_SLOTS) {
-                        showToast("Free up bag slots before cancelling listing!");
-                        return;
-                    }
-                    inventory.push(deal.item);
-                    playerDeals = playerDeals.filter(d => d.id !== deal.id);
-                    updateHUD();
-                    renderShoneTab();
-                };
-                shoneBodyEl.appendChild(row);
-            });
-        }
-
-        const bagTitle = document.createElement('div');
-        bagTitle.style.cssText = 'font-size:0.75rem; color:#ffd54f; margin-top:8px; margin-bottom:4px;';
-        bagTitle.textContent = 'LIST AN ITEM FROM YOUR BAG (+35% NETWORK MARKUP):';
-        shoneBodyEl.appendChild(bagTitle);
-
-        const listable = inventory.filter(i => i.category !== 'phone');
-        if (listable.length === 0) {
-            const emptyMsg = document.createElement('div');
-            emptyMsg.style.cssText = 'color:#666; font-size:0.78rem;';
-            emptyMsg.textContent = 'No spare items in bag to list.';
-            shoneBodyEl.appendChild(emptyMsg);
-        } else {
-            listable.forEach(item => {
-                const askPrice = Math.max(15, Math.round(item.value * 1.35));
-                const row = document.createElement('div');
-                row.className = 'exchange-row';
-                row.style.marginBottom = '5px';
-                row.innerHTML = `
-                    <span>${item.name} (${item.slots}s)</span>
-                    <button class="action-mini-btn">POST DEAL (${askPrice} Ɍ¥)</button>
-                `;
-                row.querySelector('button').onclick = () => {
-                    inventory = inventory.filter(i => i.uid !== item.uid);
-                    if (player.equippedId === item.uid) player.equippedId = null;
-                    playerDeals.push({
-                        id: `deal_${Date.now()}_${Math.random()}`,
-                        item,
-                        askPrice,
-                        expiresIn: 25
-                    });
-                    updateHUD();
-                    renderShoneTab();
-                    showToast(`Posted deal: ${item.name} for ${askPrice} Rubleans!`);
-                };
-                shoneBodyEl.appendChild(row);
-            });
-        }
-    }
-}
-
-// Periodically resolve Kien's posted Shone deals
-setInterval(() => {
-    if (!gameActive || playerDeals.length === 0) return;
-    for (let i = playerDeals.length - 1; i >= 0; i--) {
-        if (Math.random() < 0.25) {
-            const sold = playerDeals.splice(i, 1)[0];
-            player.rubleans += sold.askPrice;
-            AudioSystem.playSFX('money');
-            updateHUD();
-            showToast(`SHONE DEAL SOLD: A scavenger bought ${sold.item.name} for +${sold.askPrice} Rubleans!`);
-            if (shoneModal.style.display === 'flex' && activeShoneTab === 'deals') {
-                renderShoneTab();
-            }
-        }
-    }
-}, 8000);
-
 document.getElementById('btn-open-shone').addEventListener('click', openShonePhone);
-document.getElementById('close-shone-btn').addEventListener('click', closeShonePhone);
+document.getElementById('close-shone-btn').addEventListener('click', () => {
+    shoneModal.style.display = 'none';
+});
 
 // =========================================================================
-// 9. NPC DIALOGUE, EXCHANGE BROKER (45% FURNITURE PLACEMENT + RARE WARES), SHOPS & BOARD
+// 9. NPC DIALOGUE, BROKER FURNITURE PLACEMENT, SHOPS, CRATE & BOARD
 // =========================================================================
 const talkModal = document.getElementById('talk-modal');
 const talkNpcName = document.getElementById('talk-npc-name');
@@ -2134,8 +2028,11 @@ const exchangeSection = document.getElementById('exchange-section');
 const exchangeSubtitle = document.getElementById('exchange-subtitle');
 const exchangeList = document.getElementById('exchange-list');
 
+let activeBrokerNPC = null;
+
 function openCrateStorage(crateProp) {
     activeCrateProp = crateProp;
+    activeBrokerNPC = null;
     talkNpcName.textContent = `WOODEN STORAGE CRATE (${crateProp.storedItems.length}/12 ITEMS)`;
     talkDialogue.textContent = "Store extra weapons, food, ammo, or scavenged props safely inside your cave.";
     exchangeSection.style.display = 'block';
@@ -2225,47 +2122,46 @@ function renderCrateUI() {
     }
 }
 
-function brokerPlaceFurnitureInCave(brokerNpc, item) {
-    if (!brokerNpc.caveBounds) return;
-    const { minX, maxX, minY, maxY } = brokerNpc.caveBounds;
-    const freeSpots = [];
-    for (let y = minY; y <= maxY; y++) {
-        for (let x = minX; x <= maxX; x++) {
+function triggerBrokerFurniturePlacement(brokerNpc, soldItem) {
+    if (soldItem.category !== 'prop') return;
+    if (Math.random() >= 0.45) return; // 45% chance
+
+    const b = brokerNpc.caveBounds;
+    if (!b) return;
+    const candidates = [];
+    for (let y = b.minY; y <= b.maxY; y++) {
+        for (let x = b.minX; x <= b.maxX; x++) {
             const occupied = placedProps.some(p => p.tx === x && p.ty === y);
-            const npcOnTile = Math.floor(brokerNpc.x / TILE_SIZE) === x && Math.floor(brokerNpc.y / TILE_SIZE) === y;
-            if (!occupied && !npcOnTile) {
-                freeSpots.push({ x, y });
+            const npcStanding = Math.floor(brokerNpc.x / TILE_SIZE) === x && Math.floor(brokerNpc.y / TILE_SIZE) === y;
+            const playerStanding = Math.floor(player.x / TILE_SIZE) === x && Math.floor(player.y / TILE_SIZE) === y;
+            if (!occupied && !npcStanding && !playerStanding) {
+                candidates.push({ x, y });
             }
         }
     }
-    if (freeSpots.length === 0) return;
-    const spot = freeSpots[Math.floor(Math.random() * freeSpots.length)];
-    placedProps.push({
-        id: uidCounter++,
+    if (candidates.length === 0) return;
+
+    const spot = candidates[Math.floor(Math.random() * candidates.length)];
+    brokerNpc.placeTask = {
         tx: spot.x,
         ty: spot.y,
-        key: item.key,
-        name: item.name,
-        slots: item.slots,
-        solidBlock: !!item.solidBlock,
-        isStorage: !!item.isStorage,
-        lightRadius: item.lightRadius || 0,
-        lightStyle: item.lightStyle || null,
-        storedItems: [],
-        brokerOwned: true
-    });
-    showToast(`${brokerNpc.name} liked that ${item.name} and set it up in their cave!`);
+        targetX: (spot.x + 0.5) * TILE_SIZE,
+        targetY: (spot.y + 0.5) * TILE_SIZE,
+        propTemplate: soldItem
+    };
+    showToast(`${brokerNpc.name} liked that ${soldItem.name} and went to set it up in their cave!`);
 }
 
 function openNPCDialogue(npc) {
     activeCrateProp = null;
+    activeBrokerNPC = npc.npcType === 'broker' ? npc : null;
     talkNpcName.textContent = `${npc.name} [${npc.role}]`;
     if (npc.npcType === 'broker') {
         const line = BROKER_DIALOGUES[Math.floor(Math.random() * 3)];
         talkDialogue.textContent = `"${line}"`;
         exchangeSection.style.display = 'block';
-        exchangeSubtitle.textContent = 'EXCHANGE COUNTER (Sell goods/furniture, or check rare discounted offers):';
-        renderBrokerUI(npc);
+        exchangeSubtitle.textContent = 'EXCHANGE COUNTER (Sell goods or grab rare discounted broker finds):';
+        renderExchangeList(npc);
     } else if (npc.npcType === 'gunshop') {
         const line = GUNSMITH_DIALOGUES[Math.floor(Math.random() * 3)];
         talkDialogue.textContent = `"${line}"`;
@@ -2281,7 +2177,7 @@ function openNPCDialogue(npc) {
         const line = UNIVERSHOP_DIALOGUES[Math.floor(Math.random() * 3)];
         talkDialogue.textContent = `"${line}"`;
         exchangeSection.style.display = 'block';
-        exchangeSubtitle.textContent = 'UNIVERSHOP (Shone Original, small cave decor, lamps, candles, ammo & rare scrap weapons):';
+        exchangeSubtitle.textContent = 'UNIVERSHOP (Original Shone 1200 Ɍ¥, decor, lamps, candles, gear & ammo):';
         const univerKeys = [
             'shone_original',
             'oil_lamp', 'flickering_candle', 'potted_weed',
@@ -2301,38 +2197,35 @@ function openNPCDialogue(npc) {
     talkModal.style.display = 'flex';
 }
 
-function renderBrokerUI(brokerNpc) {
+function renderExchangeList(brokerNpc) {
     exchangeList.innerHTML = '';
 
-    // Rare discounted offers from this Exchange Broker (if rolled)
-    if (brokerNpc.rareOffers && brokerNpc.rareOffers.length > 0) {
+    // Rare Broker Cheap Offers (up to 3 random discounted items)
+    if (brokerNpc && brokerNpc.rareOffers && brokerNpc.rareOffers.length > 0) {
         const rareHeader = document.createElement('div');
-        rareHeader.style.cssText = 'color:#80e27e; font-size:0.75rem; margin-bottom:4px;';
-        rareHeader.textContent = 'RARE BROKER OFFERS (Cheaper than shops!):';
+        rareHeader.style.cssText = 'color:#80e27e; font-size:0.75rem; margin-bottom:2px;';
+        rareHeader.textContent = 'RARE BROKER BARGAINS (Discounted stock):';
         exchangeList.appendChild(rareHeader);
 
         brokerNpc.rareOffers.forEach((offer, idx) => {
-            const tpl = ITEM_TEMPLATES.find(t => t.key === offer.key);
-            if (!tpl) return;
             const row = document.createElement('div');
             row.className = 'exchange-row';
-            row.style.borderColor = '#4a6b53';
             row.innerHTML = `
-                <span><strong>${tpl.name}</strong> (${tpl.slots}s) — <span style="color:#80e27e;">Discounted!</span></span>
-                <button class="action-mini-btn">BUY (${offer.price} Ɍ¥)</button>
+                <span><strong>${offer.name}</strong> (${offer.slots}s)</span>
+                <button class="action-mini-btn">BUY (${offer.cheapPrice} Ɍ¥)</button>
             `;
             row.querySelector('button').onclick = () => {
-                if (player.rubleans < offer.price) {
-                    showToast(`Need ${offer.price} Rubleans!`);
+                if (player.rubleans < offer.cheapPrice) {
+                    showToast(`Need ${offer.cheapPrice} Rubleans!`);
                     return;
                 }
-                if (addItemToBag(tpl.key)) {
-                    player.rubleans -= offer.price;
+                if (addItemToBag(offer.key)) {
+                    player.rubleans -= offer.cheapPrice;
                     AudioSystem.playSFX('money');
                     brokerNpc.rareOffers.splice(idx, 1);
                     updateHUD();
-                    renderBrokerUI(brokerNpc);
-                    showToast(`Bought ${tpl.name} for ${offer.price} Rubleans!`);
+                    renderExchangeList(brokerNpc);
+                    showToast(`Bought bargain ${offer.name} for ${offer.cheapPrice} Ɍ¥!`);
                 }
             };
             exchangeList.appendChild(row);
@@ -2340,15 +2233,15 @@ function renderBrokerUI(brokerNpc) {
     }
 
     const sellHeader = document.createElement('div');
-    sellHeader.style.cssText = 'color:#ffd54f; font-size:0.75rem; margin-top:6px;';
-    sellHeader.textContent = 'SELL FROM YOUR BAG:';
+    sellHeader.style.cssText = 'color:#ffd54f; font-size:0.75rem; margin-top:4px;';
+    sellHeader.textContent = 'SELL YOUR ITEMS:';
     exchangeList.appendChild(sellHeader);
 
     if (inventory.length === 0) {
-        const empty = document.createElement('div');
-        empty.style.cssText = 'color:#666; font-size:0.8rem;';
-        empty.textContent = 'Your bag is empty. Dig trash piles or mine slum walls first!';
-        exchangeList.appendChild(empty);
+        const emptyMsg = document.createElement('div');
+        emptyMsg.style.cssText = 'color:#666; font-size:0.8rem;';
+        emptyMsg.textContent = 'Your bag is empty. Dig trash piles or mine slum walls first!';
+        exchangeList.appendChild(emptyMsg);
         return;
     }
 
@@ -2366,16 +2259,10 @@ function renderBrokerUI(brokerNpc) {
             AudioSystem.playSFX('money');
             inventory = inventory.filter(i => i.uid !== item.uid);
             if (player.equippedId === item.uid) player.equippedId = null;
-
-            // 45% chance Broker places sold furniture/prop right inside their cave!
-            if (item.category === 'prop' && Math.random() < 0.45) {
-                brokerPlaceFurnitureInCave(brokerNpc, item);
-            } else {
-                showToast(`Exchanged ${item.name} for +${totalVal} Rubleans!`);
-            }
-
             updateHUD();
-            renderBrokerUI(brokerNpc);
+            if (brokerNpc) triggerBrokerFurniturePlacement(brokerNpc, item);
+            renderExchangeList(brokerNpc);
+            showToast(`Exchanged ${item.name} for +${totalVal} Rubleans!`);
         };
         exchangeList.appendChild(row);
     });
@@ -2410,6 +2297,7 @@ function renderShopCatalog(itemKeys) {
 
 function openCommunicationBoard() {
     activeCrateProp = null;
+    activeBrokerNPC = null;
     const GOAL = 50000;
     talkNpcName.textContent = 'SLUM COMMUNICATION BOARD // TOWER UPLINK';
     exchangeSection.style.display = 'block';
@@ -2447,14 +2335,22 @@ function openCommunicationBoard() {
 
 document.getElementById('close-talk-btn').addEventListener('click', () => {
     activeCrateProp = null;
+    activeBrokerNPC = null;
     talkModal.style.display = 'none';
 });
 
 // =========================================================================
-// 10. INPUT HANDLING, NPC WANDERING, AMBIENT BIRDS & RAYCAST VISION RENDERER
+// 10. INPUT HANDLING, NPC WANDERING, BIRDS, WEATHER & RAYCAST RENDERER
 // =========================================================================
 const keys = {};
 let joyVec = { x: 0, y: 0 };
+
+function isAnyModalOpen() {
+    return invModal.style.display === 'flex' ||
+        talkModal.style.display === 'flex' ||
+        craftModal.style.display === 'flex' ||
+        shoneModal.style.display === 'flex';
+}
 
 window.addEventListener('keydown', e => {
     keys[e.key.toLowerCase()] = true;
@@ -2463,17 +2359,18 @@ window.addEventListener('keydown', e => {
     if (k === 'i') {
         invModal.style.display === 'flex' ? closeInventory() : openInventory();
     } else if (k === 'c') {
-        craftModal.style.display === 'flex' ? closeCrafting() : openCrafting();
+        craftModal.style.display === 'flex' ? (craftModal.style.display = 'none') : openCraftingModal();
     } else if (k === 'p') {
-        shoneModal.style.display === 'flex' ? closeShonePhone() : openShonePhone();
+        shoneModal.style.display === 'flex' ? (shoneModal.style.display = 'none') : openShonePhone();
     } else if (k === 'e') {
         if (talkModal.style.display === 'flex') {
             activeCrateProp = null;
+            activeBrokerNPC = null;
             talkModal.style.display = 'none';
-        } else {
+        } else if (!isAnyModalOpen()) {
             interactNearby();
         }
-    } else if (e.key === ' ') {
+    } else if (e.key === ' ' && !isAnyModalOpen()) {
         primaryHandAction();
     }
 });
@@ -2488,8 +2385,7 @@ worldCanvas.addEventListener('mousemove', e => {
 });
 
 worldCanvas.addEventListener('mousedown', () => {
-    if (!gameActive || selectedUIMode !== 'PC UI') return;
-    if (invModal.style.display === 'flex' || talkModal.style.display === 'flex' || craftModal.style.display === 'flex' || shoneModal.style.display === 'flex') return;
+    if (!gameActive || selectedUIMode !== 'PC UI' || isAnyModalOpen()) return;
     primaryHandAction();
 });
 
@@ -2560,6 +2456,36 @@ function updateNPCs() {
     if (talkModal.style.display === 'flex') return;
 
     npcs.forEach(npc => {
+        // Broker walking over to place sold furniture in their cave (45% trigger)
+        if (npc.placeTask) {
+            const dx = npc.placeTask.targetX - npc.x;
+            const dy = npc.placeTask.targetY - npc.y;
+            const dist = Math.hypot(dx, dy);
+            npc.angle = Math.atan2(dy, dx);
+            if (dist > 6) {
+                npc.x += Math.cos(npc.angle) * 1.45;
+                npc.y += Math.sin(npc.angle) * 1.45;
+            } else {
+                const tpl = npc.placeTask.propTemplate;
+                placedProps.push({
+                    id: uidCounter++,
+                    tx: npc.placeTask.tx,
+                    ty: npc.placeTask.ty,
+                    key: tpl.key,
+                    name: tpl.name,
+                    slots: tpl.slots,
+                    solidBlock: !!tpl.solidBlock,
+                    isStorage: false,
+                    lightRadius: tpl.lightRadius || 0,
+                    lightStyle: tpl.lightStyle || null,
+                    storedItems: [],
+                    brokerOwned: true
+                });
+                npc.placeTask = null;
+            }
+            return;
+        }
+
         if (Math.hypot(npc.x - player.x, npc.y - player.y) < TILE_SIZE * 1.15) {
             npc.angle = Math.atan2(player.y - npc.y, player.x - npc.x);
             return;
@@ -2600,26 +2526,107 @@ function updateNPCs() {
             ? worldGrid[targetTileY][targetTileX]
             : 1;
 
-        const allowedTile = npc.npcType === 'wanderer' ? (targetTile === 0) : (targetTile === 5 || targetTile === // =========================================================================
-// 0. BIRTHDAY FORM & REAL-TIME AGE-UP CHECKER
-// =========================================================================
-const birthFormLayer = document.getElementById('birth-form-layer');
-const bdayMonthSelect = document.getElementById('bday-month');
-const bdayDaySelect = document.getElementById('bday-day');
-const submitBdayBtn = document.getElementById('submit-bday-btn');
+        const allowedTile = npc.npcType === 'wanderer' ? (targetTile === 0) : (targetTile === 5 || targetTile === 8);
 
-for (let d = 1; d <= 31; d++) {
-    const opt = document.createElement('option');
-    opt.value = d;
-    opt.textContent = d;
-    if (d === 27) opt.selected = true;
-    bdayDaySelect.appendChild(opt);
+        if (allowedTile &&
+            !isSolidCollisionAt(nx - r, ny - r) && !isSolidCollisionAt(nx + r, ny - r) &&
+            !isSolidCollisionAt(nx - r, ny + r) && !isSolidCollisionAt(nx + r, ny + r)) {
+            npc.x = nx;
+            npc.y = ny;
+        } else {
+            npc.angle += Math.PI * 0.5 + (Math.random() - 0.5) * 0.6;
+            npc.moveTimer = 25;
+        }
+    });
 }
 
+function updateBirds(now, screenW, screenH) {
+    if (now - lastBirdCheckTime >= 1000) {
+        lastBirdCheckTime = now;
+        if (Math.random() < 0.25 && birds.length < 2) {
+            const margin = 140;
+            const side = Math.floor(Math.random() * 4);
+            let sx, sy, ex, ey;
+
+            if (side === 0) {
+                sx = -margin; sy = Math.random() * screenH;
+                ex = screenW + margin; ey = Math.random() * screenH;
+            } else if (side === 1) {
+                sx = screenW + margin; sy = Math.random() * screenH;
+                ex = -margin; ey = Math.random() * screenH;
+            } else if (side === 2) {
+                sx = Math.random() * screenW; sy = -margin;
+                ex = Math.random() * screenW; ey = screenH + margin;
+            } else {
+                sx = Math.random() * screenW; sy = screenH + margin;
+                ex = Math.random() * screenW; ey = -margin;
+            }
+
+            const flyAngle = Math.atan// =========================================================================
+// 0. BIRTHDAY FORM (LOCKED ONCE SUBMITTED) & REAL-TIME AGE CHECKER
+// =========================================================================
+const BDAY_LOCK_KEY = 'capitalismis_locked_bday_v1';
 let userBirthMonth = 12;
 let userBirthDay = 27;
 let kienBaseAge = 15;
 let birthdayCelebratedThisSession = false;
+
+function initBirthdayForm() {
+    const birthFormLayer = document.getElementById('birth-form-layer');
+    const bdayMonthSelect = document.getElementById('bday-month');
+    const bdayDaySelect = document.getElementById('bday-day');
+    const submitBdayBtn = document.getElementById('submit-bday-btn');
+
+    if (!birthFormLayer || !bdayMonthSelect || !bdayDaySelect || !submitBdayBtn) return;
+
+    // Populate days 1..31 cleanly
+    bdayDaySelect.replaceChildren();
+    for (let d = 1; d <= 31; d += 1) {
+        const opt = document.createElement('option');
+        opt.value = String(d);
+        opt.textContent = String(d);
+        if (d === 27) opt.selected = true;
+        bdayDaySelect.appendChild(opt);
+    }
+
+    // Inject permanent red underlined warning if not already present
+    const formSub = birthFormLayer.querySelector('.form-sub');
+    if (formSub && !document.getElementById('bday-lock-warning')) {
+        const warn = document.createElement('div');
+        warn.id = 'bday-lock-warning';
+        warn.style.cssText = 'color:#ff4d4d; font-weight:bold; text-decoration:underline; margin-top:8px; letter-spacing:0.5px;';
+        warn.textContent = 'THIS CANNOT BE CHANGED.';
+        formSub.appendChild(warn);
+    }
+
+    // Check if birthday was already locked permanently
+    const lockedRaw = localStorage.getItem(BDAY_LOCK_KEY);
+    if (lockedRaw) {
+        try {
+            const parsed = JSON.parse(lockedRaw);
+            userBirthMonth = parseInt(parsed.month, 10) || 12;
+            userBirthDay = parseInt(parsed.day, 10) || 27;
+            birthFormLayer.style.display = 'none';
+            checkKienAge();
+            startCutscene();
+            return;
+        } catch (e) {
+            localStorage.removeItem(BDAY_LOCK_KEY);
+        }
+    }
+
+    submitBdayBtn.addEventListener('click', () => {
+        userBirthMonth = parseInt(bdayMonthSelect.value, 10) || 12;
+        userBirthDay = parseInt(bdayDaySelect.value, 10) || 27;
+        localStorage.setItem(BDAY_LOCK_KEY, JSON.stringify({
+            month: userBirthMonth,
+            day: userBirthDay
+        }));
+        birthFormLayer.style.display = 'none';
+        checkKienAge();
+        startCutscene();
+    });
+}
 
 function checkKienAge() {
     const now = new Date();
@@ -2628,27 +2635,19 @@ function checkKienAge() {
 
     const ageEl = document.getElementById('hud-age');
     const badgeEl = document.getElementById('hud-bday-badge');
-    if (ageEl) ageEl.textContent = currentAge;
+    if (ageEl) ageEl.textContent = String(currentAge);
     if (badgeEl) badgeEl.textContent = isTodayBirthday ? '[BIRTHDAY! +1 AGE]' : '';
 
     if (isTodayBirthday && !birthdayCelebratedThisSession && gameActive) {
         birthdayCelebratedThisSession = true;
-        showToast(`HAPPY BIRTHDAY! Today matches your birthday—Kien aged up to ${currentAge}!`);
+        showToast(`HAPPY BIRTHDAY! Today matches your locked birthday—Kien aged up to ${currentAge}!`);
     }
 }
 
 setInterval(checkKienAge, 15000);
 
-submitBdayBtn.addEventListener('click', () => {
-    userBirthMonth = parseInt(bdayMonthSelect.value, 10);
-    userBirthDay = parseInt(bdayDaySelect.value, 10);
-    birthFormLayer.style.display = 'none';
-    checkKienAge();
-    startCutscene();
-});
-
 // =========================================================================
-// 1. SOUNDS FOLDER AUDIO SYSTEM (Auto-detects .mp3, .wav, .ogg, .flac, .m4a + silent fallback)
+// 1. SOUNDS FOLDER AUDIO SYSTEM (Auto-detects .mp3, .wav, .ogg, .flac, .m4a)
 // =========================================================================
 const AudioSystem = {
     tracks: {},
@@ -2660,26 +2659,15 @@ const AudioSystem = {
         const extensions = ['mp3', 'wav', 'ogg', 'flac', 'm4a'];
         const aud = new Audio();
         aud.loop = loop;
-        aud._available = false;
         let extIndex = 0;
 
         const tryNextFormat = () => {
-            if (extIndex >= extensions.length) {
-                aud._available = false;
-                return;
-            }
+            if (extIndex >= extensions.length) return;
             const ext = extensions[extIndex++];
             aud.src = `SOUNDS/${baseName}.${ext}`;
         };
 
-        aud.addEventListener('canplaythrough', () => {
-            aud._available = true;
-        }, { once: true });
-
-        aud.addEventListener('error', () => {
-            tryNextFormat();
-        });
-
+        aud.addEventListener('error', tryNextFormat);
         tryNextFormat();
         return aud;
     },
@@ -2712,9 +2700,7 @@ const AudioSystem = {
 
     playTrack(key) {
         Object.entries(this.tracks).forEach(([k, aud]) => {
-            if (k !== key && k !== 'walking' && aud) {
-                aud.pause();
-            }
+            if (k !== key && k !== 'walking' && aud) aud.pause();
         });
         const target = this.tracks[key];
         if (target && target.src) {
@@ -2743,8 +2729,8 @@ const AudioSystem = {
         }
     },
 
-    syncEnvironment(insideCave) {
-        const desired = insideCave ? 'inside' : 'outside';
+    syncEnvironment(insideWarmCave) {
+        const desired = insideWarmCave ? 'inside' : 'outside';
         if (this.currentEnv === desired) return;
         this.currentEnv = desired;
         this.playTrack(desired);
@@ -2783,11 +2769,11 @@ let sceneTimer = null;
 let sceneAnimId = null;
 let cutsceneActive = false;
 
-const SAVE_STORAGE_KEY = 'capitalismis_save_v14';
+const SAVE_STORAGE_KEY = 'capitalismis_save_v1';
 
 function refreshContinueButton() {
     const saved = localStorage.getItem(SAVE_STORAGE_KEY);
-    btnContinue.style.display = saved ? 'block' : 'none';
+    if (btnContinue) btnContinue.style.display = saved ? 'block' : 'none';
 }
 
 const scenes = [
@@ -2879,13 +2865,6 @@ function drawSlumTrashScene(time) {
     sCtx.fillRect(85, 130, 170, 125);
     sCtx.strokeRect(85, 130, 170, 125);
 
-    sCtx.strokeStyle = '#333b35';
-    sCtx.lineWidth = 2;
-    sCtx.beginPath();
-    sCtx.moveTo(95, 165); sCtx.lineTo(245, 165);
-    sCtx.moveTo(95, 205); sCtx.lineTo(245, 205);
-    sCtx.stroke();
-
     sCtx.fillStyle = '#1c211d';
     sCtx.strokeStyle = '#484f49';
     sCtx.beginPath();
@@ -2918,12 +2897,6 @@ function drawSlumTrashScene(time) {
     sCtx.closePath();
     sCtx.fill(); sCtx.stroke();
 
-    sCtx.strokeStyle = '#555';
-    sCtx.lineWidth = 1.5;
-    sCtx.beginPath();
-    sCtx.moveTo(169, 155); sCtx.lineTo(169, 220);
-    sCtx.stroke();
-
     sCtx.strokeStyle = '#9e9e9e';
     sCtx.lineWidth = 7;
     sCtx.lineCap = 'round';
@@ -2940,21 +2913,6 @@ function drawSlumTrashScene(time) {
     sCtx.beginPath();
     sCtx.arc(169, 136 + digY * 0.4, 15, 0, Math.PI * 2);
     sCtx.fill(); sCtx.stroke();
-
-    sCtx.strokeStyle = '#777';
-    sCtx.lineWidth = 1.5;
-    sCtx.beginPath();
-    sCtx.moveTo(162, 123 + digY * 0.4); sCtx.lineTo(159, 118 + digY * 0.4);
-    sCtx.moveTo(170, 121 + digY * 0.4); sCtx.lineTo(171, 116 + digY * 0.4);
-    sCtx.moveTo(177, 124 + digY * 0.4); sCtx.lineTo(181, 119 + digY * 0.4);
-    sCtx.stroke();
-
-    sCtx.fillStyle = '#888';
-    for (let i = 0; i < 4; i++) {
-        const fx = 170 + Math.cos(time * 0.006 + i * 1.7) * 55;
-        const fy = 102 + Math.sin(time * 0.009 + i) * 12;
-        sCtx.fillRect(fx, fy, 3, 3);
-    }
 }
 
 function drawSplitSkyscraperFog(time) {
@@ -3059,7 +3017,7 @@ function showToast(msg) {
     toast.textContent = msg;
     toast.classList.add('show');
     clearTimeout(toast._timer);
-    toast._timer = setTimeout(() => toast.classList.remove('show'), 3100);
+    toast._timer = setTimeout(() => toast.classList.remove('show'), 3000);
 }
 
 skipBtn.addEventListener('click', endCutscene);
@@ -3084,23 +3042,24 @@ if (window.innerWidth <= 820) {
 }
 
 // =========================================================================
-// 3. DISTRICTS, AGING CAVES, WEATHER / DENSITY EVENTS & WORLD STATE
+// 3. WORLD, DISTRICTS, AGING CAVES & WEATHER / DENSITY EVENTS
 // =========================================================================
 const worldCanvas = document.getElementById('world-canvas');
 const wCtx = worldCanvas.getContext('2d');
 const TILE_SIZE = 44;
 const MAP_SIZE = 64;
+
 // Tile types:
 // 0 = OUTSIDE Street
-// 1 = Diggable Slum Mass / Wall
-// 2 = Resource Vein Wall (harvestable with Pickaxe)
-// 3 = Barebones Bed (Sleep to save progress!)
-// 4 = Trash Pile (Disappears once dug through!)
-// 5 = SLUM CAVE Interior Floor (warm, clear of street fog)
+// 1 = Diggable Slum Wall
+// 2 = Resource Vein Wall
+// 3 = Barebones Bed (Functional - Save/Sleep)
+// 4 = Trash Pile
+// 5 = SLUM CAVE Floor (Warm)
 // 6 = COMMUNICATION BOARD (50,000 Rubleans Goal)
-// 7 = Sleeping Bag (Placeable & Sleepable to save progress!)
-// 8 = AGING SLUM CAVE Interior Floor (cold, abandoned, eerie)
-// 9 = Dusty Unfunctional Bed (Too old and dusty to sleep in)
+// 7 = Sleeping Bag (Functional - Save/Sleep)
+// 8 = AGING CAVE Floor (Cold, abandoned, weird)
+// 9 = Broken Dusty Bed (Unfunctional - too old to sleep in)
 let worldGrid = [];
 let wallHP = {};
 let placedProps = [];
@@ -3108,7 +3067,6 @@ let activeCrateProp = null;
 let npcs = [];
 let bullets = [];
 let birds = [];
-let rainDrops = [];
 let lastBirdCheckTime = 0;
 let gameActive = false;
 let gameAnimId = null;
@@ -3119,94 +3077,108 @@ const DISTRICT_CITY = ["Lin", "Tigrad", "Vorsk", "Kholm", "Mire", "Grad", "Belk"
 let districts = [];
 let currentDistrictKey = '';
 
-// Weather & Density Fog System (Triggers every 300s / 5 minutes, lasts 60s)
-const WeatherSystem = {
-    countdownSec: 300,
-    activeEvent: null, // null | { type: 'density' | 'rain', districtIndex: number, remainingSec: number, convertedTiles: [] }
-    nextForecast: null,
-    lastTickMs: 0,
-
-    rollForecast() {
-        const distIdx = Math.floor(Math.random() * 4);
-        const type = Math.random() < 0.65 ? 'density' : 'rain';
-        this.nextForecast = { type, districtIndex: distIdx };
-    },
-
-    reset() {
-        this.countdownSec = 300;
-        this.activeEvent = null;
-        this.lastTickMs = performance.now();
-        this.rollForecast();
-    },
-
-    tick(now) {
-        if (now - this.lastTickMs < 1000) return;
-        this.lastTickMs = now;
-
-        if (!this.nextForecast) this.rollForecast();
-
-        if (!this.activeEvent) {
-            this.countdownSec--;
-            if (this.countdownSec <= 0) {
-                this.startEvent(this.nextForecast);
-            }
-        } else {
-            this.activeEvent.remainingSec--;
-            const pDist = getDistrictAt(player.x, player.y);
-            const targetDist = districts[this.activeEvent.districtIndex];
-
-            if (this.activeEvent.type === 'density' && targetDist && pDist.name === targetDist.name) {
-                // Uninhabitable Density Fog slowly kills you while inside the targeted district!
-                player.health = Math.max(0, player.health - 2.6);
-            }
-
-            if (this.activeEvent.remainingSec <= 0) {
-                this.endEvent();
-            }
-        }
-    },
-
-    startEvent(forecast) {
-        const targetDist = districts[forecast.districtIndex];
-        const convertedTiles = [];
-
-        if (forecast.type === 'density') {
-            // 90% of warm slum cave tiles (tile 5) become cold Aging Slum Caves (tile 8) during the attack!
-            for (let y = 2; y < MAP_SIZE - 2; y++) {
-                for (let x = 2; x < MAP_SIZE - 2; x++) {
-                    if (worldGrid[y][x] === 5 && Math.random() < 0.90) {
-                        worldGrid[y][x] = 8;
-                        convertedTiles.push({ x, y });
-                    }
-                }
-            }
-            showToast(`DENSITY ALERT! ${targetDist.name.toUpperCase()} is uninhabitable for 60s! 90% of caves turned into Aging Caves!`);
-        } else {
-            showToast(`WEATHER ALERT: Watch out for heavy rain in ${targetDist.name}!`);
-        }
-
-        this.activeEvent = {
-            type: forecast.type,
-            districtIndex: forecast.districtIndex,
-            remainingSec: 60,
-            convertedTiles
-        };
-        this.countdownSec = 300;
-        this.rollForecast();
-    },
-
-    endEvent() {
-        if (this.activeEvent && this.activeEvent.convertedTiles) {
-            this.activeEvent.convertedTiles.forEach(pt => {
-                if (worldGrid[pt.y] && worldGrid[pt.y][pt.x] === 8) {
-                    worldGrid[pt.y][pt.x] = 5;
-                }
-            });
-        }
-        showToast("The weather anomaly has cleared. Caves are stabilizing.");
-        this.activeEvent = null;
-    }
+// Weather & 5-Minute Density Fog Event State
+let weatherState = {
+    countdownSec: 300, // 5 minutes until next event
+    activeType: 'CLEAR', // 'CLEAR' | 'DENSITY' | 'RAIN'
+    activeRemainingSec: 0,
+    targetDistrictIndex: 0,
+    nextForecastType: 'DENSITY',
+    nextForecastDistrictIndex: 1,
+    convertedAgingTiles: []
 };
+let lastWeatherTickMs = 0;
+let localTrades = [];
+let playerDeals = [];
+let activeShoneTab = 'weather';
+
+function rollNextForecast() {
+    weatherState.nextForecastType = Math.random() < 0.65 ? 'DENSITY' : 'RAIN';
+    weatherState.nextForecastDistrictIndex = Math.floor(Math.random() * districts.length);
+}
+
+function triggerWeatherEvent() {
+    weatherState.activeType = weatherState.nextForecastType;
+    weatherState.targetDistrictIndex = weatherState.nextForecastDistrictIndex;
+    weatherState.activeRemainingSec = 60; // Lasts 1 minute
+    const targetDist = districts[weatherState.targetDistrictIndex] || districts[0];
+
+    if (weatherState.activeType === 'DENSITY') {
+        weatherState.convertedAgingTiles = [];
+        for (let y = 3; y < MAP_SIZE - 3; y++) {
+            for (let x = 3; x < MAP_SIZE - 3; x++) {
+                // Keep Kien's immediate 5x5 starting home safe; convert 90% of other warm slum caves to Aging Caves during Density!
+                const inStarterHome = (x >= 6 && x <= 10 && y >= 6 && y <= 10);
+                if (!inStarterHome && worldGrid[y][x] === 5 && Math.random() < 0.90) {
+                    worldGrid[y][x] = 8;
+                    weatherState.convertedAgingTiles.push({ x, y });
+                }
+            }
+        }
+        showToast(`DENSITY ALERT: ${targetDist.name.toUpperCase()} is engulfed for 60s! 90% of slum caves turned cold & aging!`);
+    } else {
+        showToast(`WEATHER ALERT: Acidic Slum Rain pouring in ${targetDist.name.toUpperCase()} for 60s!`);
+    }
+    rollNextForecast();
+}
+
+function endWeatherEvent() {
+    if (weatherState.activeType === 'DENSITY' && weatherState.convertedAgingTiles.length > 0) {
+        weatherState.convertedAgingTiles.forEach(pos => {
+            if (worldGrid[pos.y] && worldGrid[pos.y][pos.x] === 8) {
+                worldGrid[pos.y][pos.x] = 5;
+            }
+        });
+        weatherState.convertedAgingTiles = [];
+        showToast("Density Fog subsided. Slum caves warmed back up.");
+    } else if (weatherState.activeType === 'RAIN') {
+        showToast("The rain has stopped.");
+    }
+    weatherState.activeType = 'CLEAR';
+    weatherState.activeRemainingSec = 0;
+    weatherState.countdownSec = 300;
+}
+
+function updateWeatherAndDeals(now) {
+    if (!lastWeatherTickMs) lastWeatherTickMs = now;
+    if (now - lastWeatherTickMs >= 1000) {
+        const elapsedSec = Math.floor((now - lastWeatherTickMs) / 1000);
+        lastWeatherTickMs += elapsedSec * 1000;
+
+        if (weatherState.activeType === 'CLEAR') {
+            weatherState.countdownSec -= elapsedSec;
+            if (weatherState.countdownSec <= 0) {
+                triggerWeatherEvent();
+            }
+        } else {
+            weatherState.activeRemainingSec -= elapsedSec;
+            if (weatherState.activeRemainingSec <= 0) {
+                endWeatherEvent();
+            }
+        }
+
+        // Random chance for NPC buyers on the Shone network to buy player's listed deals
+        if (playerDeals.length > 0 && Math.random() < 0.08) {
+            const dealIdx = Math.floor(Math.random() * playerDeals.length);
+            const bought = playerDeals.splice(dealIdx, 1)[0];
+            player.rubleans += bought.price;
+            AudioSystem.playSFX('money');
+            showToast(`SHONE DEAL SOLD: "${bought.item.name}" bought for +${bought.price} Ɍ¥!`);
+        }
+    }
+
+    // Apply Density Fog damage if player is outside in the engulfed district (or inside an Aging Cave during Density)
+    const distIdx = getDistrictIndexAt(player.x, player.y);
+    const tile = getTileUnderPlayer();
+    const inWarmSafeCave = (tile === 5 || tile === 3 || tile === 7);
+
+    if (weatherState.activeType === 'DENSITY' && distIdx === weatherState.targetDistrictIndex && !inWarmSafeCave) {
+        player.health = Math.max(0, player.health - 0.14); // Lethal over ~12 seconds if exposed
+        if (player.health <= 0) {
+            handlePlayerDeath("Suffocated inside the Density Fog.");
+        }
+    }
+}
 
 function generateDistricts() {
     const usedNames = new Set();
@@ -3229,10 +3201,15 @@ function generateDistricts() {
     ];
 }
 
-function getDistrictAt(px, py) {
+function getDistrictIndexAt(px, py) {
     const qx = px >= (MAP_SIZE / 2) * TILE_SIZE ? 1 : 0;
     const qy = py >= (MAP_SIZE / 2) * TILE_SIZE ? 1 : 0;
-    return districts.find(d => d.qx === qx && d.qy === qy) || districts[0];
+    const idx = districts.findIndex(d => d.qx === qx && d.qy === qy);
+    return idx >= 0 ? idx : 0;
+}
+
+function getDistrictAt(px, py) {
+    return districts[getDistrictIndexAt(px, py)] || districts[0];
 }
 
 // Player: Kien
@@ -3257,11 +3234,6 @@ let inventory = [];
 let selectedItemUid = null;
 let uidCounter = 1;
 
-// Shone Phone State (Local Trades & Player Deals)
-let localTrades = [];
-let playerDeals = [];
-let activeShoneTab = 'weather';
-
 const ITEM_TEMPLATES = [
     // Tools, Beds & Containers
     { key: 'pickaxe', name: 'Rusty Pickaxe', slots: 4, category: 'tool', value: 45, shopPrice: 80, desc: 'Digs slum walls 3x faster & harvests Slum Scrap/Alloy.' },
@@ -3269,9 +3241,9 @@ const ITEM_TEMPLATES = [
     { key: 'sleeping_bag', name: 'Sleeping Bag', slots: 3, category: 'bed', tileType: 7, value: 55, shopPrice: 95, desc: 'Equip & click to roll out on the floor. Sleep [E] to save progress.' },
     { key: 'bare_bed', name: 'Barebones Bed', slots: 5, category: 'bed', tileType: 3, value: 110, shopPrice: 180, desc: 'Equip & click to set up a frame bed. Sleep [E] to save & rest.' },
 
-    // Shone Slum Phones (Original vs Crafted)
-    { key: 'shone_original', name: 'Original Shone', slots: 1, category: 'phone', value: 950, shopPrice: 1200, desc: 'Pre-fall Slum Phone [P]. Weather alerts, Local Trades & My Deals.' },
-    { key: 'shone_crafted', name: 'Crafted Shone', slots: 1, category: 'phone', value: 200, desc: 'Jury-rigged Slum Phone [P] built from a Circuit Board + 5L Bottle.' },
+    // Shone Slum Phones (Original vs Crafted Knockoff)
+    { key: 'shone_original', name: 'Shone (Original)', slots: 1, category: 'phone', value: 950, shopPrice: 1200, desc: 'Genuine pre-fall Slum Phone. Opens Weather, Local Trades & Deals.' },
+    { key: 'shone_crafted', name: 'Jury-Rigged Shone', slots: 2, category: 'phone', value: 200, desc: 'Combined Circuit Board + 5L Bottle. Fully functional Shone phone (worth 200 Ɍ¥).' },
 
     // Scavenge-Only Furniture Props
     { key: 'scrap_table', name: 'Scrap Table', slots: 4, category: 'prop', propSource: 'scavenge', solidBlock: true, value: 60, desc: 'Heavy welded-sheet table (Scavenge only). Hold & click to place.' },
@@ -3284,7 +3256,7 @@ const ITEM_TEMPLATES = [
     { key: 'flickering_candle', name: 'Flickering Candle', slots: 1, category: 'prop', propSource: 'shop', solidBlock: false, lightRadius: 95, lightStyle: 'candle', value: 18, shopPrice: 30, desc: 'Stubby tallow candle (UniverShop). Casts a soft flickering warm light.' },
     { key: 'potted_weed', name: 'Potted Slum Weed', slots: 1, category: 'prop', propSource: 'shop', solidBlock: false, value: 25, shopPrice: 45, desc: 'Hardy gray-green weed in a tin can (UniverShop). A rare touch of life.' },
 
-    // Liquids (Restores Thirst)
+    // Liquids
     { key: 'water', name: 'Murky Water (1L)', slots: 1, category: 'liquid', thirstRestore: 32, hungerRestore: 0, value: 8, shopPrice: 15, desc: 'Drinkable water (+32 Thirst). Can be stored in a 5L Bottle.' },
     { key: 'tea', name: 'Cold Slum Tea', slots: 1, category: 'liquid', thirstRestore: 45, hungerRestore: 5, value: 16, shopPrice: 28, desc: 'Bitter brewed herbs (+45 Thirst, +5 Hunger).' },
     { key: 'shake', name: 'Protein Shake', slots: 2, category: 'liquid', thirstRestore: 55, hungerRestore: 40, value: 65, shopPrice: 110, desc: 'Rare pre-fall liquid (+55 Thirst, +40 Hunger).' },
@@ -3315,17 +3287,17 @@ const NPC_FIRST_NAMES = ["Vanya", "Miro", "Sora", "Kael", "Dima", "Zed", "Talia"
 const NPC_LAST_NAMES = ["Ash", "Grime", "Rust", "Fogwalker", "Cinder", "Scrap", "Haze", "Vein", "Dust", "Soot"];
 
 const WANDERER_DIALOGUES = [
-    "Step inside a warm slum cave if the gray street fog gets too heavy—just watch out for cold Aging Caves.",
+    "Watch out for Aging Caves—cold, dusty, broken beds, and zero warmth. Great for looting abandoned furniture though.",
     "Save up 50,000 Rubleans and hit a Communication Board. That's the only ticket out of these slums.",
-    "If you get your hands on a Shone phone, check the Weather App before Density Fog hits a district.",
-    "Aging Caves have dusty old beds that won't let you sleep, though their abandoned furniture is free for the taking.",
-    "Keep water and rations in your bag. Starving or dehydrating in the fog will drain your health fast."
+    "Get yourself a Shone phone. Its Weather App warns you before Density Fog engulfs an entire district.",
+    "Always sleep in a functional bed to save. If you starve or dehydrate out here, you wake back at your last bed minus 100 Rubleans.",
+    "UniverShops sell genuine Shone phones for 1200 Ɍ¥—or you can craft a knockoff from an Old Circuit Board and a 5L Bottle."
 ];
 
 const BROKER_DIALOGUES = [
-    "Got scrap, furniture, or pre-fall tech? Put it on the scale. No credit, only Rubleans.",
-    "Sometimes I get rare discount stock in the back—check my counter before it's gone.",
-    "Bring me good furniture and I might even set it up right here in my cave."
+    "Got scrap, furniture, or pre-fall tech? Put it on the scale. Sometimes I even keep good pieces for my own cave.",
+    "Fog's shifting between districts today. Trade fast before the next Density wave.",
+    "I've got a few discounted items on the back shelf today if you're looking to buy cheap."
 ];
 
 const GUNSMITH_DIALOGUES = [
@@ -3335,9 +3307,9 @@ const GUNSMITH_DIALOGUES = [
 ];
 
 const UNIVERSHOP_DIALOGUES = [
-    "Food, water, pickaxes, sleeping bags, oil lamps, candles, Original Shones—if it keeps you alive, I stock it.",
-    "Need warm light in your dug-out cave? Grab an Oil Lamp or a couple Flickering Candles.",
-    "UniverShop rules: pay in Rubleans, pack your 5L bottle, and check your Shone for Density alerts."
+    "Genuine Shone phones, oil lamps, candles, potted slum weeds, rations, and ammo—if it keeps you alive, I stock it.",
+    "A real Shone costs 1200 Ɍ¥, and brokers buy 'em back for 950. Beats those 200-ruble DIY bottle knockoffs.",
+    "UniverShop rules: pay in Rubleans, pack your 5L bottle, and check your forecast before crossing districts."
 ];
 
 function getUsedSlots() {
@@ -3367,62 +3339,53 @@ function addItemToBag(templateKey, customProps = {}) {
     return true;
 }
 
-function carveCaveRoom(cx, cy, halfW, halfH, doorDir, tileCode = 5) {
+function carveCaveRoom(cx, cy, halfW, halfH, doorDir, floorTile = 5) {
     for (let y = cy - halfH; y <= cy + halfH; y++) {
         for (let x = cx - halfW; x <= cx + halfW; x++) {
             if (y > 2 && y < MAP_SIZE - 3 && x > 2 && x < MAP_SIZE - 3) {
-                worldGrid[y][x] = tileCode;
+                worldGrid[y][x] = floorTile;
             }
         }
     }
-    if (doorDir === 'right') worldGrid[cy][cx + halfW + 1] = tileCode;
-    else if (doorDir === 'left') worldGrid[cy][cx - halfW - 1] = tileCode;
-    else if (doorDir === 'down') worldGrid[cy + halfH + 1][cx] = tileCode;
-    else if (doorDir === 'up') worldGrid[cy - halfH - 1][cx] = tileCode;
+    if (doorDir === 'right') worldGrid[cy][cx + halfW + 1] = floorTile;
+    else if (doorDir === 'left') worldGrid[cy][cx - halfW - 1] = floorTile;
+    else if (doorDir === 'down') worldGrid[cy + halfH + 1][cx] = floorTile;
+    else if (doorDir === 'up') worldGrid[cy - halfH - 1][cx] = floorTile;
 }
 
-function rollBrokerDiscountDeals(npc) {
-    if (Math.random() < 0.38) {
-        const pool = ['pickaxe', 'bottle5l', 'sleeping_bag', 'tincan', 'shake', 'circuit', 'scrap_pistol', 'ammo_solid_pistol', 'oil_lamp'];
-        const count = 1 + Math.floor(Math.random() * 3);
-        const picks = [];
-        for (let i = 0; i < count; i++) {
-            const k = pool[Math.floor(Math.random() * pool.length)];
-            const tpl = ITEM_TEMPLATES.find(t => t.key === k);
-            if (tpl && !picks.some(p => p.key === k)) {
-                const base = tpl.shopPrice || Math.round(tpl.value * 1.4);
-                const cheapPrice = Math.max(8, Math.round(base * (0.58 + Math.random() * 0.17)));
-                picks.push({ key: k, price: cheapPrice });
-            }
-        }
-        npc.rareDeals = picks;
-    } else {
-        npc.rareDeals = [];
-    }
-}
-
-function generateLocalShoneTrades() {
+function refreshLocalTrades() {
     const tradePool = [
-        { seller: "Miro Rust", key: "circuit", price: 75 },
-        { seller: "Talia Haze", key: "bottle5l", price: 32 },
-        { seller: "Kael Cinder", key: "pickaxe", price: 60 },
-        { seller: "Sora Ash", key: "shake", price: 85 },
-        { seller: "Dima Soot", key: "scrap_table", price: 50 },
-        { seller: "Niko Vein", key: "storage_crate", price: 65 },
-        { seller: "Rina Grime", key: "ammo_solid_pistol", price: 35 }
+        { itemKey: 'water', price: 11 },
+        { itemKey: 'tea', price: 21 },
+        { itemKey: 'ration', price: 16 },
+        { itemKey: 'tincan', price: 28 },
+        { itemKey: 'bottle5l', price: 35 },
+        { itemKey: 'pickaxe', price: 65 },
+        { itemKey: 'circuit', price: 115 },
+        { itemKey: 'ammo_scrap_pistol', price: 19 },
+        { itemKey: 'ammo_solid_pistol', price: 36 },
+        { itemKey: 'oil_lamp', price: 52 }
     ];
-    tradePool.sort(() => Math.random() - 0.5);
-    localTrades = tradePool.slice(0, 4).map((t, i) => ({
-        id: `lt_${Date.now()}_${i}`,
-        seller: t.seller,
-        key: t.key,
-        price: t.price
-    }));
+    localTrades = [];
+    for (let i = 0; i < 4; i++) {
+        const pick = tradePool[Math.floor(Math.random() * tradePool.length)];
+        const tpl = ITEM_TEMPLATES.find(t => t.key === pick.itemKey);
+        const seller = `${NPC_FIRST_NAMES[Math.floor(Math.random() * NPC_FIRST_NAMES.length)]} ${NPC_LAST_NAMES[Math.floor(Math.random() * NPC_LAST_NAMES.length)]}`;
+        const dist = districts[Math.floor(Math.random() * districts.length)];
+        localTrades.push({
+            id: uidCounter++,
+            seller,
+            districtName: dist ? dist.name : 'Slums',
+            itemKey: tpl.key,
+            itemName: tpl.name,
+            slots: tpl.slots,
+            price: pick.price
+        });
+    }
 }
 
 function generateSlumWorld() {
     generateDistricts();
-    WeatherSystem.reset();
     worldGrid = Array.from({ length: MAP_SIZE }, () => Array(MAP_SIZE).fill(1));
     wallHP = {};
     placedProps = [];
@@ -3430,17 +3393,24 @@ function generateSlumWorld() {
     npcs = [];
     bullets = [];
     birds = [];
-    rainDrops = Array.from({ length: 85 }, () => ({
-        x: Math.random() * window.innerWidth,
-        y: Math.random() * window.innerHeight,
-        len: 10 + Math.random() * 10,
-        speed: 13 + Math.random() * 6
-    }));
+
+    weatherState = {
+        countdownSec: 300,
+        activeType: 'CLEAR',
+        activeRemainingSec: 0,
+        targetDistrictIndex: 0,
+        nextForecastType: 'DENSITY',
+        nextForecastDistrictIndex: 1,
+        convertedAgingTiles: []
+    };
+    rollNextForecast();
+    refreshLocalTrades();
+    playerDeals = [];
 
     // 1. Kien's starting warm Slum Cave at (8, 8) with 1-tile doorway
     const startX = 8, startY = 8;
     carveCaveRoom(startX, startY, 2, 2, 'right', 5);
-    worldGrid[startY - 1][startX - 1] = 3; // Starting Barebones Bed
+    worldGrid[startY - 1][startX - 1] = 3; // Functional Barebones Bed
 
     player.x = (startX + 0.5) * TILE_SIZE;
     player.y = (startY + 0.5) * TILE_SIZE;
@@ -3452,7 +3422,7 @@ function generateSlumWorld() {
     player.equippedId = null;
     currentDistrictKey = '';
 
-    // 2. Carve narrow OUTSIDE Streets (2 tiles wide) across all 4 Districts
+    // 2. Carve narrow OUTSIDE Streets across all 4 Districts
     const streetCols = [12, 24, 38, 50];
     const streetRows = [8, 22, 36, 50];
 
@@ -3470,16 +3440,15 @@ function generateSlumWorld() {
         }
     });
 
-    // Starter trash pile right outside Kien's 1-tile entrance
     worldGrid[startY + 1][12] = 4;
 
-    // Place Communication Boards (tile 6) on main street intersections
+    // Communication Boards (tile 6)
     worldGrid[7][15] = 6;
     worldGrid[21][41] = 6;
     worldGrid[35][15] = 6;
     worldGrid[49][41] = 6;
 
-    // 3. Carve Active Slum Caves (Exchange Brokers, UniverShops, Gun Shops)
+    // 3. Carve Active Shop/Broker Caves & Abandoned Aging Caves
     const presetCaves = [
         { cx: 18, cy: 5, hw: 2, hh: 1, door: 'down', type: 'broker' },
         { cx: 31, cy: 5, hw: 2, hh: 1, door: 'down', type: 'univershop' },
@@ -3492,19 +3461,83 @@ function generateSlumWorld() {
         { cx: 44, cy: 47, hw: 2, hh: 1, door: 'down', type: 'broker' }
     ];
 
+    const agingCaves = [
+        { cx: 18, cy: 11, hw: 2, hh: 1, door: 'up' },
+        { cx: 31, cy: 19, hw: 2, hh: 1, door: 'down' },
+        { cx: 44, cy: 25, hw: 2, hh: 1, door: 'up' },
+        { cx: 18, cy: 33, hw: 2, hh: 1, door: 'down' },
+        { cx: 31, cy: 39, hw: 2, hh: 1, door: 'up' },
+        { cx: 44, cy: 39, hw: 2, hh: 1, door: 'up' }
+    ];
+
+    // Generate Abandoned Aging Caves with unfunctional dusty beds & free-to-take props!
+    agingCaves.forEach(ac => {
+        carveCaveRoom(ac.cx, ac.cy, ac.hw, ac.hh, ac.door, 8);
+        // Unfunctional dusty bed (tile 9)
+        worldGrid[ac.cy - ac.hh][ac.cx - ac.hw] = 9;
+
+        // Spawn 1-2 abandoned props inside ready for the taking
+        const abandonedPool = ['scrap_table', 'slum_chair', 'worn_rug', 'storage_crate'];
+        const propKey1 = abandonedPool[Math.floor(Math.random() * abandonedPool.length)];
+        const tpl1 = ITEM_TEMPLATES.find(t => t.key === propKey1);
+        placedProps.push({
+            id: uidCounter++,
+            tx: ac.cx + 1,
+            ty: ac.cy,
+            key: tpl1.key,
+            name: tpl1.name,
+            slots: tpl1.slots,
+            solidBlock: !!tpl1.solidBlock,
+            isStorage: !!tpl1.isStorage,
+            storedItems: []
+        });
+
+        if (Math.random() < 0.6) {
+            const propKey2 = Math.random() < 0.5 ? 'slum_chair' : 'worn_rug';
+            const tpl2 = ITEM_TEMPLATES.find(t => t.key === propKey2);
+            placedProps.push({
+                id: uidCounter++,
+                tx: ac.cx,
+                ty: ac.cy + 1,
+                key: tpl2.key,
+                name: tpl2.name,
+                slots: tpl2.slots,
+                solidBlock: false,
+                isStorage: false,
+                storedItems: []
+            });
+        }
+    });
+
     presetCaves.forEach((cave, idx) => {
         carveCaveRoom(cave.cx, cave.cy, cave.hw, cave.hh, cave.door, 5);
         const npcName = `${NPC_FIRST_NAMES[Math.floor(Math.random() * NPC_FIRST_NAMES.length)]} ${NPC_LAST_NAMES[Math.floor(Math.random() * NPC_LAST_NAMES.length)]}`;
         const homeX = (cave.cx + 0.5) * TILE_SIZE;
         const homeY = (cave.cy + 0.5) * TILE_SIZE;
         if (cave.type === 'broker') {
-            const brokerNpc = {
+            // Rare occasion: broker offers up to 3 discounted items
+            const rareOffers = [];
+            if (Math.random() < 0.45) {
+                const cheapPool = ['water', 'ration', 'tincan', 'bottle5l', 'pickaxe', 'ammo_scrap_pistol', 'circuit'];
+                const count = 1 + Math.floor(Math.random() * 3);
+                for (let r = 0; r < count; r++) {
+                    const k = cheapPool[Math.floor(Math.random() * cheapPool.length)];
+                    const tpl = ITEM_TEMPLATES.find(t => t.key === k);
+                    rareOffers.push({
+                        key: tpl.key,
+                        name: tpl.name,
+                        slots: tpl.slots,
+                        price: Math.max(5, Math.floor((tpl.shopPrice || tpl.value) * 0.7))
+                    });
+                }
+            }
+            npcs.push({
                 id: `broker_${idx}`,
                 name: npcName,
                 role: 'EXCHANGE BROKER',
                 npcType: 'broker',
                 caveBounds: { minX: cave.cx - cave.hw, maxX: cave.cx + cave.hw, minY: cave.cy - cave.hh, maxY: cave.cy + cave.hh },
-                rareDeals: [],
+                rareOffers,
                 homeX,
                 homeY,
                 x: homeX,
@@ -3513,9 +3546,7 @@ function generateSlumWorld() {
                 moveTimer: Math.floor(Math.random() * 90),
                 isMoving: false,
                 color: '#e0a952'
-            };
-            rollBrokerDiscountDeals(brokerNpc);
-            npcs.push(brokerNpc);
+            });
         } else if (cave.type === 'gunshop') {
             npcs.push({
                 id: `gunshop_${idx}`,
@@ -3564,40 +3595,7 @@ function generateSlumWorld() {
         }
     });
 
-    // 4. Carve Long-Abandoned AGING CAVES (Tile 8, cold, dusty unfunctional bed Tile 9, free scavenged props!)
-    const agingCaves = [
-        { cx: 18, cy: 12, hw: 2, hh: 1, door: 'up', props: ['scrap_table', 'slum_chair'] },
-        { cx: 31, cy: 17, hw: 2, hh: 1, door: 'down', props: ['worn_rug', 'storage_crate'] },
-        { cx: 44, cy: 26, hw: 2, hh: 1, door: 'up', props: ['slum_chair', 'worn_rug'] },
-        { cx: 18, cy: 31, hw: 2, hh: 1, door: 'down', props: ['scrap_table', 'storage_crate'] },
-        { cx: 44, cy: 40, hw: 2, hh: 1, door: 'up', props: ['worn_rug', 'slum_chair'] }
-    ];
-
-    agingCaves.forEach(ac => {
-        carveCaveRoom(ac.cx, ac.cy, ac.hw, ac.hh, ac.door, 8);
-        // Dusty unfunctional bed
-        worldGrid[ac.cy - ac.hh][ac.cx - ac.hw] = 9;
-        // Abandoned props free for the taking!
-        ac.props.forEach((pKey, pIdx) => {
-            const tpl = ITEM_TEMPLATES.find(t => t.key === pKey);
-            if (!tpl) return;
-            placedProps.push({
-                id: uidCounter++,
-                tx: ac.cx + pIdx,
-                ty: ac.cy + ac.hh,
-                key: tpl.key,
-                name: tpl.name,
-                slots: tpl.slots,
-                solidBlock: !!tpl.solidBlock,
-                isStorage: !!tpl.isStorage,
-                lightRadius: tpl.lightRadius || 0,
-                lightStyle: tpl.lightStyle || null,
-                storedItems: []
-            });
-        });
-    });
-
-    // 5. Scatter Trash Piles & Street Wanderers along the outside streets
+    // 4. Scatter Trash Piles & Street Wanderers
     const streetTiles = [];
     for (let y = 5; y <= 56; y++) {
         for (let x = 12; x <= 55; x++) {
@@ -3633,7 +3631,7 @@ function generateSlumWorld() {
         });
     }
 
-    // 6. Seed Resource Veins inside diggable slum walls
+    // 5. Seed Resource Veins
     for (let y = 3; y < MAP_SIZE - 3; y++) {
         for (let x = 3; x < MAP_SIZE - 3; x++) {
             if (worldGrid[y][x] === 1 && Math.random() < 0.14) {
@@ -3643,16 +3641,14 @@ function generateSlumWorld() {
     }
 
     inventory = [];
-    playerDeals = [];
-    generateLocalShoneTrades();
     selectedItemUid = null;
+    saveGameProgress(); // Initial spawn checkpoint at Kien's starting bed
     checkKienAge();
-    saveGameProgress(); // Initial baseline save at Kien's starter bed
     updateHUD();
 }
 
 // =========================================================================
-// 4. SAVE, LOAD & DEATH / RESPAWN PENALTY SYSTEM
+// 4. SAVE, LOAD & DEATH / RESPAWN AT LAST BED (-100 Ɍ¥ OR MOST VALUABLE ITEM)
 // =========================================================================
 function saveGameProgress() {
     const saveData = {
@@ -3671,7 +3667,6 @@ function saveGameProgress() {
             equippedId: player.equippedId
         },
         inventory,
-        playerDeals,
         uidCounter,
         userBirthMonth,
         userBirthDay
@@ -3697,9 +3692,8 @@ function loadSavedProgress() {
         }));
         districts = data.districts;
         Object.assign(player, data.player);
-        player.health = data.player.health || 100;
+        player.health = 100;
         inventory = data.inventory || [];
-        playerDeals = data.playerDeals || [];
         uidCounter = data.uidCounter || 1;
         userBirthMonth = data.userBirthMonth || 12;
         userBirthDay = data.userBirthDay || 27;
@@ -3707,8 +3701,6 @@ function loadSavedProgress() {
         bullets = [];
         birds = [];
         currentDistrictKey = '';
-        WeatherSystem.reset();
-        generateLocalShoneTrades();
         checkKienAge();
         updateHUD();
         return true;
@@ -3717,66 +3709,88 @@ function loadSavedProgress() {
     }
 }
 
-function handlePlayerDeath() {
-    gameActive = false;
-    AudioSystem.setWalking(false);
-    cancelAnimationFrame(gameAnimId);
+function handlePlayerDeath(causeText) {
+    // Close any open modals
+    invModal.style.display = 'none';
+    talkModal.style.display = 'none';
+    craftModal.style.display = 'none';
+    shoneModal.style.display = 'none';
 
-    // Capture current inventory & rubleans before resetting position to last save
-    const currentRubleans = player.rubleans;
-    const currentInventory = JSON.parse(JSON.stringify(inventory));
+    let checkpointX = (8 + 0.5) * TILE_SIZE;
+    let checkpointY = (8 + 0.5) * TILE_SIZE;
+    let savedInv = [...inventory];
+    let savedCash = player.rubleans;
 
-    // Reload world & saved bed position
-    loadSavedProgress();
+    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+    if (raw) {
+        try {
+            const parsed = JSON.parse(raw);
+            checkpointX = parsed.player.x;
+            checkpointY = parsed.player.y;
+            savedInv = parsed.inventory || [...inventory];
+            savedCash = parsed.player.rubleans ?? player.rubleans;
+        } catch (e) {}
+    }
 
-    // Restore player's carried items & rubleans, then deduct the death penalty!
-    player.rubleans = currentRubleans;
-    inventory = currentInventory;
-    player.health = 100;
-    player.hunger = Math.max(45, player.hunger);
-    player.thirst = Math.max(45, player.thirst);
-
-    let penaltyText = '';
-    if (player.rubleans >= 100) {
-        player.rubleans -= 100;
-        penaltyText = 'Lost 100 Rubleans in the fog.';
-    } else if (inventory.length > 0) {
-        // Take the most valuable item from inventory
-        inventory.sort((a, b) => (b.value || 0) - (a.value || 0));
-        const lostItem = inventory.shift();
-        if (player.equippedId === lostItem.uid) player.equippedId = null;
-        penaltyText = `Couldn't pay 100 Ɍ¥—lost your ${lostItem.name}!`;
+    let penaltyMsg = '';
+    if (savedCash >= 100) {
+        savedCash -= 100;
+        penaltyMsg = 'Lost 100 Rubleans.';
+    } else if (savedInv.length > 0) {
+        // Confiscate the single most valuable item in inventory
+        let maxIdx = 0;
+        for (let i = 1; i < savedInv.length; i++) {
+            if ((savedInv[i].value || 0) > (savedInv[maxIdx].value || 0)) {
+                maxIdx = i;
+            }
+        }
+        const lostItem = savedInv.splice(maxIdx, 1)[0];
+        penaltyMsg = `Couldn't pay 100 Ɍ¥—lost "${lostItem.name}"!`;
     } else {
-        player.rubleans = 0;
-        penaltyText = 'Woke up empty-handed at your last saved bed.';
+        savedCash = 0;
+        penaltyMsg = 'Nothing left to take.';
+    }
+
+    player.x = checkpointX;
+    player.y = checkpointY;
+    player.rubleans = savedCash;
+    player.health = 100;
+    player.hunger = 65;
+    player.thirst = 65;
+    inventory = savedInv;
+    if (!inventory.some(i => i.uid === player.equippedId)) {
+        player.equippedId = null;
     }
 
     saveGameProgress();
     updateHUD();
-
-    // Sudden black fade back to main menu / wake-up
-    gameLayer.style.display = 'none';
-    menuLayer.style.display = 'block';
-    refreshContinueButton();
-    AudioSystem.playTrack('menu');
-    showToast(`YOU BLACKED OUT! ${penaltyText} Hit LOAD SAVED SLEEP to wake up.`);
+    showToast(`YOU DIED (${causeText}) Woke at last bed. ${penaltyMsg}`);
 }
 
-function getCurrentCaveZoneType() {
+function getTileUnderPlayer() {
     const tx = Math.floor(player.x / TILE_SIZE);
     const ty = Math.floor(player.y / TILE_SIZE);
-    if (tx < 0 || ty < 0 || tx >= MAP_SIZE || ty >= MAP_SIZE) return 'street';
-    const t = worldGrid[ty][tx];
-    if (t === 8 || t === 9) return 'aging';
-    if (t === 5 || t === 3 || t === 7) return 'warm';
-    return 'street';
+    if (tx < 0 || ty < 0 || tx >= MAP_SIZE || ty >= MAP_SIZE) return 0;
+    return worldGrid[ty][tx];
+}
+
+function isPlayerInsideWarmCave() {
+    const t = getTileUnderPlayer();
+    return t === 5 || t === 3 || t === 7;
+}
+
+function isPlayerInsideAgingCave() {
+    const t = getTileUnderPlayer();
+    return t === 8 || t === 9;
 }
 
 function updateHUD() {
-    const zoneType = getCurrentCaveZoneType();
-    AudioSystem.syncEnvironment(zoneType !== 'street');
+    const insideWarm = isPlayerInsideWarmCave();
+    const insideAging = isPlayerInsideAgingCave();
+    AudioSystem.syncEnvironment(insideWarm);
 
-    const dist = getDistrictAt(player.x, player.y);
+    const distIdx = getDistrictIndexAt(player.x, player.y);
+    const dist = districts[distIdx] || districts[0];
     if (dist.name !== currentDistrictKey) {
         currentDistrictKey = dist.name;
         if (gameActive) {
@@ -3786,33 +3800,35 @@ function updateHUD() {
     document.getElementById('hud-district').textContent = `DISTRICT: ${dist.name.toUpperCase()}`;
 
     const zoneEl = document.getElementById('hud-zone');
-    if (zoneType === 'warm') {
+    if (insideWarm) {
         zoneEl.textContent = 'INDOOR: SLUM CAVE (WARM)';
         zoneEl.className = 'hud-zone zone-cave';
-    } else if (zoneType === 'aging') {
-        zoneEl.textContent = 'INDOOR: AGING CAVE (COLD / EERIE)';
+    } else if (insideAging) {
+        zoneEl.textContent = 'INDOOR: AGING CAVE (COLD / WEIRD)';
         zoneEl.className = 'hud-zone zone-aging';
     } else {
         zoneEl.textContent = 'OUTSIDE: FOGGY STREET';
         zoneEl.className = 'hud-zone zone-street';
     }
 
-    // Active Weather / Density HUD Alert
     const alertEl = document.getElementById('hud-weather-alert');
-    if (WeatherSystem.activeEvent) {
-        const evDist = districts[WeatherSystem.activeEvent.districtIndex];
+    if (weatherState.activeType === 'DENSITY') {
+        const tDist = districts[weatherState.targetDistrictIndex] || districts[0];
         alertEl.style.display = 'block';
-        if (WeatherSystem.activeEvent.type === 'density') {
-            alertEl.textContent = `DENSITY FOG IN ${evDist.name.toUpperCase()} (${WeatherSystem.activeEvent.remainingSec}s)!`;
-        } else {
-            alertEl.textContent = `HEAVY RAIN IN ${evDist.name.toUpperCase()} (${WeatherSystem.activeEvent.remainingSec}s)`;
-        }
+        alertEl.textContent = `DENSITY FOG: ${tDist.name.toUpperCase()} (${weatherState.activeRemainingSec}s)`;
+    } else if (weatherState.activeType === 'RAIN') {
+        const tDist = districts[weatherState.targetDistrictIndex] || districts[0];
+        alertEl.style.display = 'block';
+        alertEl.textContent = `SLUM RAIN: ${tDist.name.toUpperCase()} (${weatherState.activeRemainingSec}s)`;
     } else {
         alertEl.style.display = 'none';
     }
 
-    // Show [P] SHONE button only if Kien owns a Shone phone
-    document.getElementById('btn-open-shone').style.display = hasShonePhone() ? 'inline-block' : 'none';
+    // Show Shone phone button only when Kien owns a Shone
+    const shoneBtn = document.getElementById('btn-open-shone');
+    if (shoneBtn) {
+        shoneBtn.style.display = hasShonePhone() ? 'inline-block' : 'none';
+    }
 
     document.getElementById('hud-rubleans').textContent = player.rubleans.toLocaleString();
     document.getElementById('hud-slots').textContent = `${getUsedSlots()}/${MAX_SLOTS}`;
@@ -3843,6 +3859,8 @@ function primaryHandAction() {
         placeEquippedBed(eq);
     } else if (eq && eq.category === 'prop') {
         placeEquippedProp(eq);
+    } else if (eq && eq.category === 'phone') {
+        openShonePhone();
     } else {
         digWallInFront();
     }
@@ -3886,7 +3904,7 @@ function placeEquippedProp(propItem) {
     const isSmallDecor = (propItem.slots === 1);
 
     if (existingHere.length > 0 && !(hasTableOrRug && isSmallDecor && existingHere.length === 1)) {
-        showToast("Space already occupied! (Set lamps, candles & weeds on a Scrap Table or Worn Rug)");
+        showToast("Space occupied! (Small decor can sit on a Scrap Table or Worn Rug)");
         return;
     }
 
@@ -3907,10 +3925,7 @@ function placeEquippedProp(propItem) {
     inventory = inventory.filter(i => i.uid !== propItem.uid);
     player.equippedId = null;
     updateHUD();
-    const hint = propItem.isStorage
-        ? 'Press [E] to stash items inside.'
-        : 'Press [E] near it to pick it back up.';
-    showToast(`Placed ${propItem.name}! ${hint}`);
+    showToast(`Placed ${propItem.name}! Press [E] near it to interact or pick back up.`);
 }
 
 function fireEquippedGun(gun) {
@@ -3987,136 +4002,3 @@ function digWallInFront() {
 function pickUpProp(prop) {
     if (prop.isStorage && prop.storedItems && prop.storedItems.length > 0) {
         showToast("Empty the Wooden Storage Crate first before picking it up!");
-        return;
-    }
-    if (addItemToBag(prop.key)) {
-        placedProps = placedProps.filter(p => p.id !== prop.id);
-        showToast(`Picked up ${prop.name} into bag.`);
-    }
-}
-
-function interactNearby() {
-    for (const npc of npcs) {
-        if (Math.hypot(npc.x - player.x, npc.y - player.y) < TILE_SIZE * 1.45) {
-            openNPCDialogue(npc);
-            return;
-        }
-    }
-
-    const ptx = Math.floor(player.x / TILE_SIZE);
-    const pty = Math.floor(player.y / TILE_SIZE);
-
-    for (let i = placedProps.length - 1; i >= 0; i--) {
-        const prop = placedProps[i];
-        if (prop.shopOwned) continue;
-        if (Math.abs(prop.tx - ptx) <= 1 && Math.abs(prop.ty - pty) <= 1) {
-            if (prop.isStorage) {
-                openCrateStorage(prop);
-                return;
-            } else {
-                pickUpProp(prop);
-                return;
-            }
-        }
-    }
-
-    for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-            const cx = ptx + dx, cy = pty + dy;
-            if (cy < 0 || cx < 0 || cy >= MAP_SIZE || cx >= MAP_SIZE) continue;
-            const tile = worldGrid[cy][cx];
-
-            if (tile === 6) {
-                openCommunicationBoard();
-                return;
-            }
-            if (tile === 4) {
-                worldGrid[cy][cx] = 0;
-                AudioSystem.playSFX('digTrash');
-                digTrashPile();
-                return;
-            }
-            if (tile === 9) {
-                showToast("This abandoned bed is too old and dusty to sleep in... it feels weird.");
-                return;
-            }
-            if (tile === 3 || tile === 7) {
-                AudioSystem.playSFX('sleep');
-                player.health = Math.min(100, player.health + 35);
-                saveGameProgress();
-                updateHUD();
-                const bedLabel = tile === 3 ? 'Barebones Bed' : 'Sleeping Bag';
-                showToast(`Slept in ${bedLabel}. Health restored & progress saved!`);
-                return;
-            }
-        }
-    }
-
-    primaryHandAction();
-}
-
-function digTrashPile() {
-    const roll = Math.random();
-    if (roll < 0.16) {
-        const cash = 15 + Math.floor(Math.random() * 86);
-        player.rubleans += cash;
-        AudioSystem.playSFX('money');
-        updateHUD();
-        showToast(`TRASH PILE: Found ${cash} Rubleans!`);
-    } else if (roll < 0.27) {
-        addItemToBag('bottle5l') && showToast("TRASH PILE: Found a 5L Water Bottle!");
-    } else if (roll < 0.37) {
-        addItemToBag('pickaxe') && showToast("TRASH PILE: Found a Rusty Pickaxe!");
-    } else if (roll < 0.45) {
-        addItemToBag('sleeping_bag') && showToast("TRASH PILE: Found a rolled-up Sleeping Bag!");
-    } else if (roll < 0.55) {
-        addItemToBag('water') && showToast("TRASH PILE: Found Murky Water (1L)!");
-    } else if (roll < 0.62) {
-        addItemToBag('tea') && showToast("TRASH PILE: Found Cold Slum Tea!");
-    } else if (roll < 0.70) {
-        addItemToBag('tincan') && showToast("TRASH PILE: Found Canned Beans!");
-    } else if (roll < 0.76) {
-        addItemToBag('jerky') && showToast("TRASH PILE: Found Mystery Jerky!");
-    } else if (roll < 0.82) {
-        addItemToBag('slum_chair') && showToast("TRASH PILE: Salvaged a Slum Chair!");
-    } else if (roll < 0.87) {
-        addItemToBag('worn_rug') && showToast("TRASH PILE: Salvaged a Worn Rug!");
-    } else if (roll < 0.91) {
-        addItemToBag('scrap_table') && showToast("TRASH PILE: Salvaged a Scrap Table!");
-    } else if (roll < 0.95) {
-        addItemToBag('storage_crate') && showToast("TRASH PILE: Salvaged a Wooden Storage Crate!");
-    } else if (roll < 0.98) {
-        if (addItemToBag('circuit')) {
-            AudioSystem.playSFX('rare');
-            showToast("TRASH PILE: RARE FIND! Old Circuit Board!");
-        }
-    } else {
-        if (addItemToBag('watch')) {
-            AudioSystem.playSFX('rare');
-            showToast("TRASH PILE: RARE FIND! Broken Gold Watch!");
-        }
-    }
-}
-
-// =========================================================================
-// 6. STALKER GRID INVENTORY (CONTINUOUS MULTI-SLOT RECTANGLES!)
-// =========================================================================
-const invModal = document.getElementById('inv-modal');
-const invGridEl = document.getElementById('inv-grid');
-const inspectorDesc = document.getElementById('inspector-desc');
-const inspectorActions = document.getElementById('inspector-actions');
-
-function openInventory() {
-    invModal.style.display = 'flex';
-    renderInventoryUI();
-}
-
-function closeInventory() {
-    invModal.style.display = 'none';
-}
-
-function renderInventoryUI() {
-    invGridEl.innerHTML = '';
-    const COLS = 6;
-    const ROWS = 3;
-    // Track occupied cells in a 3x6 matrix so multi-slot items form 1 continuous rectangle
