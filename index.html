@@ -59,7 +59,7 @@
     <div id="menu-layer">
         <div class="game-title-wrap">
             <h1 class="game-title">CAPITALISMIS</h1>
-            <span class="build-tag">RELEASE BUILD // v1.3-DECORATOR'S EDITION</span>
+            <span class="build-tag">v 1.4: CRAFTING &amp; DENSELY</span>
         </div>
 
         <div class="center-menu">
@@ -88,8 +88,13 @@
             <div class="hud-name">KIEN (<span id="hud-age">15</span>) <span id="hud-bday-badge" style="color:#ffd54f; font-size:0.7rem;"></span></div>
             <div class="hud-district" id="hud-district">DISTRICT: FOGGY LIN</div>
             <div class="hud-zone zone-cave" id="hud-zone">INDOOR: SLUM CAVE (WARM)</div>
+            <div id="hud-weather-alert" class="hud-weather-alert" style="display:none;"></div>
             <div class="hud-money">RUBLEANS: <span id="hud-rubleans">0</span> / 50,000 Ɍ¥</div>
             <div class="vital-bars">
+                <div class="vital-row">
+                    <span class="vital-label">HEALTH</span>
+                    <div class="vital-track"><div class="vital-fill" id="bar-health"></div></div>
+                </div>
                 <div class="vital-row">
                     <span class="vital-label">HUNGER</span>
                     <div class="vital-track"><div class="vital-fill" id="bar-hunger"></div></div>
@@ -103,12 +108,14 @@
         </div>
 
         <div id="hud-top-right">
+            <button id="btn-open-shone" class="hud-btn" style="display:none; border-color:#6ec6ff; color:#bfe6ff;">[P] SHONE</button>
+            <button id="btn-open-craft" class="hud-btn">[C] CRAFT</button>
             <button id="btn-open-inv" class="hud-btn">[I] BAG (<span id="hud-slots">0/18</span>)</button>
             <button id="btn-back-menu" class="hud-btn">MENU</button>
         </div>
 
         <div id="pc-hint-bar">
-            [WASD] Move | [Mouse] Look | [Click] Dig / Fire / Place Bed | [E] Trash / Sleep (Save) / Talk / Shop / Board | [I] Bag
+            [WASD] Move | [Mouse] Look | [Click] Dig / Fire / Place | [E] Interact / Sleep | [I] Bag | [C] Craft | [P] Shone
         </div>
 
         <!-- Mobile Touch UI -->
@@ -132,14 +139,57 @@
             </div>
             <div class="stalker-grid-wrap">
                 <div style="font-size:0.75rem; color:#888;">
-                    Equip a Sleeping Bag or Barebones Bed in your hands to place it in a cave &amp; sleep to save progress.
+                    Multi-slot gear takes up continuous blocks. Equip beds or props to place them in caves.
                 </div>
                 <div class="inv-grid" id="inv-grid"></div>
                 <div class="item-inspector" id="item-inspector">
-                    <div id="inspector-desc">Select an item slot to inspect, use, equip, bottle, or drop.</div>
+                    <div id="inspector-desc">Select an item to inspect, use, equip, bottle, or drop.</div>
                     <div class="inspector-actions" id="inspector-actions"></div>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- ================= CRAFTING MODAL ================= -->
+    <div id="craft-modal" class="modal-backdrop">
+        <div class="rough-window">
+            <div class="win-header">
+                <span class="win-title">SLUM WORKBENCH // COMBINE 2 ITEMS</span>
+                <button class="close-win-btn" id="close-craft-btn">X</button>
+            </div>
+            <div style="font-size:0.78rem; color:#999;">
+                Select any 2 items from your bag to combine them into something new.
+            </div>
+            <div class="craft-slots-row">
+                <div class="craft-slot-box" id="craft-slot-a">SLOT A: [Empty]</div>
+                <div style="font-size:1.2rem; color:#777;">+</div>
+                <div class="craft-slot-box" id="craft-slot-b">SLOT B: [Empty]</div>
+            </div>
+            <div id="craft-preview" class="dialogue-body" style="font-size:0.82rem; color:#c9b87a;">
+                Pick two items below to test a combination...
+            </div>
+            <div style="display:flex; gap:8px;">
+                <button id="btn-do-craft" class="action-mini-btn" style="flex:1; padding:9px; font-weight:bold; border-color:#638267; color:#d8f3dc;">COMBINE ASSETS</button>
+                <button id="btn-clear-craft" class="action-mini-btn" style="padding:9px;">CLEAR</button>
+            </div>
+            <div style="font-size:0.75rem; color:#888;">YOUR BAG ITEMS (Click to load into Slot A / B):</div>
+            <div class="exchange-list" id="craft-bag-list"></div>
+        </div>
+    </div>
+
+    <!-- ================= SHONE (SLUM PHONE) MODAL ================= -->
+    <div id="shone-modal" class="modal-backdrop">
+        <div class="rough-window" style="width:min(94vw, 440px); border-color:#5a7d96;">
+            <div class="win-header">
+                <span class="win-title" id="shone-title">SHONE OS // SLUM NETWORK</span>
+                <button class="close-win-btn" id="close-shone-btn">X</button>
+            </div>
+            <div class="shone-tabs">
+                <button class="action-mini-btn shone-tab active" data-tab="weather">WEATHER APP</button>
+                <button class="action-mini-btn shone-tab" data-tab="trades">LOCAL TRADES</button>
+                <button class="action-mini-btn shone-tab" data-tab="deals">MY DEALS</button>
+            </div>
+            <div id="shone-body" class="dialogue-body" style="min-height:220px;"></div>
         </div>
     </div>
 
@@ -150,19 +200,3 @@
                 <span class="win-title" id="talk-npc-name">STRANGER</span>
                 <button class="close-win-btn" id="close-talk-btn">X</button>
             </div>
-            <div class="dialogue-body" id="talk-dialogue">...</div>
-            <div id="exchange-section" style="display:none;">
-                <div id="exchange-subtitle" style="font-size:0.78rem; color:#999; margin-bottom:6px;">
-                    COUNTER:
-                </div>
-                <div class="exchange-list" id="exchange-list"></div>
-            </div>
-        </div>
-    </div>
-
-    <div id="status-toast"></div>
-</div>
-
-<script src="game.js"></script>
-</body>
-</html>
