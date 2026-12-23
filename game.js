@@ -187,7 +187,6 @@ if (loadLockedBirthday()) {
     refreshContinueButton(); checkKienAge();
 }
 
-// Inject SlumberMaps tab into Shone modal dynamically (keeps index.html 100% compatible)
 const shoneTabsEl = document.querySelector('.shone-tabs');
 if (shoneTabsEl && !shoneTabsEl.querySelector('[data-tab="maps"]')) {
     const mapTabBtn = document.createElement('button');
@@ -380,7 +379,6 @@ function triggerDeliveryBetrayal(reasonMsg) {
     activeDelivery = null;
 }
 
-// Cave-to-Street Breaching: if a cave connects to >=2 separate street openings, it becomes a street
 function checkCaveStreetBreach(startTx, startTy) {
     if (![5, 8].includes(worldGrid[startTy][startTx])) return;
     const visited = new Set([`${startTx},${startTy}`]);
@@ -1178,7 +1176,6 @@ function updatePlayerAndEntities(dt, now, w, h) {
     if (player.swingTimer > 0) player.swingTimer--;
     if (player.fireCooldown > 0) player.fireCooldown--;
 
-    // Bullet collisions with hostile NPCs or player
     for (let i = bullets.length - 1; i >= 0; i--) {
         const b = bullets[i]; b.x += b.vx; b.y += b.vy;
         let hit = false;
@@ -1203,7 +1200,6 @@ function updatePlayerAndEntities(dt, now, w, h) {
         if (hit || --b.life <= 0 || isWallAt(b.x, b.y)) bullets.splice(i, 1);
     }
 
-    // NPC AI: Hostile scavengers chase & strike Kien when in range
     npcs.forEach(npc => {
         const dToPlayer = Math.hypot(player.x - npc.x, player.y - npc.y);
         const npcDist = getDistrictAt(npc.x, npc.y);
@@ -1335,7 +1331,6 @@ function renderWorld(now) {
     wCtx.fillStyle = grad; wCtx.fillRect(0, 0, w, h);
     wCtx.restore();
 
-    // Dotted route line & directional arrow for active SlumberMaps delivery
     if (activeDelivery) {
         const tx = activeDelivery.x - camX, ty = activeDelivery.y - camY;
         const ang = Math.atan2(ty - h / 2, tx - w / 2);
@@ -1374,12 +1369,10 @@ function drawCircleChar(x, y, rad, ang, col, isP) {
     const sw = (isP && player.swingTimer > 0) ? Math.sin(player.swingTimer * 0.6) * 7 : 0;
     const eq = isP ? inventory.find(i => i.uid === player.equippedId) : null;
 
-    // Draw Scrap Shield in front if equipped
     if (eq && eq.category === 'shield') {
         wCtx.strokeStyle = '#9aa5b1'; wCtx.lineWidth = 4;
         wCtx.beginPath(); wCtx.arc(4, 0, rad + 6, -0.95, 0.95); wCtx.stroke();
     }
-    // Draw Scrap Knife blade if equipped
     if (eq && eq.category === 'melee') {
         wCtx.fillStyle = '#cfd8dc';
         wCtx.fillRect(rad + 2 + sw, 4, 12, 3);
@@ -1387,7 +1380,7 @@ function drawCircleChar(x, y, rad, ang, col, isP) {
 
     wCtx.fillStyle = col; wCtx.strokeStyle = '#111'; wCtx.lineWidth = 2;
     wCtx.beginPath(); wCtx.arc(6, -rad - 3, 4.5, 0, 6.283); wCtx.fill(); wCtx.stroke();
-    wCtx.beginPath(); wCtx.arc(6 + sw, radius + 3, 4.5, 0, 6.283); wCtx.fill(); wCtx.stroke();
+    wCtx.beginPath(); wCtx.arc(6 + sw, rad + 3, 4.5, 0, 6.283); wCtx.fill(); wCtx.stroke();
     wCtx.beginPath(); wCtx.arc(0, 0, rad, 0, 6.283); wCtx.fill(); wCtx.stroke();
     wCtx.restore();
 }
