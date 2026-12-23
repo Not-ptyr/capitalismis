@@ -41,7 +41,7 @@ submitBdayBtn.addEventListener('click', e => {
 });
 
 // =========================================================================
-// 1. MULTI-FORMAT AUDIO SYSTEM (.mp3, .wav, .ogg, .flac, .m4a)
+// 1. MULTI-FORMAT AUDIO SYSTEM (INCLUDES AGINGAMBIENCE)
 // =========================================================================
 const AudioSystem = {
     tracks: {}, sfx: {}, currentEnv: null, walkingActive: false,
@@ -52,7 +52,7 @@ const AudioSystem = {
         a.addEventListener('error', next); next(); return a;
     },
     init() {
-        [['intro','INTRO',0],['menu','MAINMENU',1],['outside','OUTSIDE',1],['inside','INSIDE',1],['walking','WALKING',1]]
+        [['intro','INTRO',0],['menu','MAINMENU',1],['outside','OUTSIDE',1],['inside','INSIDE',1],['aging','AGINGAMBIENCE',1],['walking','WALKING',1]]
             .forEach(([k,n,l]) => this.tracks[k] = this.makeAudio(n, !!l));
         [['digging','DIGGING'],['digTrash','DIGGINGTRASHPILE'],['money','MONEY'],['sleep','SLEEP'],['rare','RARE']]
             .forEach(([k,n]) => this.sfx[k] = this.makeAudio(n, false));
@@ -68,7 +68,10 @@ const AudioSystem = {
         if (m && !this.walkingActive) { this.walkingActive = true; w.play().catch(() => {}); }
         else if (!m && this.walkingActive) { this.walkingActive = false; w.pause(); }
     },
-    syncEnvironment(inside) { const e = inside ? 'inside' : 'outside'; if (this.currentEnv !== e) { this.currentEnv = e; this.playTrack(e); } },
+    syncZone(zone) {
+        const env = zone === 'warm_cave' ? 'inside' : (zone === 'aging_cave' ? 'aging' : 'outside');
+        if (this.currentEnv !== env) { this.currentEnv = env; this.playTrack(env); }
+    },
     stopAll() { this.currentEnv = null; this.walkingActive = false; Object.values(this.tracks).forEach(a => a && a.pause()); }
 };
 AudioSystem.init();
@@ -184,15 +187,25 @@ if (loadLockedBirthday()) {
     refreshContinueButton(); checkKienAge();
 }
 
+// Inject SlumberMaps tab into Shone modal dynamically (keeps index.html 100% compatible)
+const shoneTabsEl = document.querySelector('.shone-tabs');
+if (shoneTabsEl && !shoneTabsEl.querySelector('[data-tab="maps"]')) {
+    const mapTabBtn = document.createElement('button');
+    mapTabBtn.className = 'action-mini-btn shone-tab';
+    mapTabBtn.dataset.tab = 'maps';
+    mapTabBtn.textContent = 'SLUMBERMAPS';
+    shoneTabsEl.appendChild(mapTabBtn);
+}
+
 // =========================================================================
-// 3. DISTRICTS, GRADUAL SEEPING DENSITY FOG, DROPPED ITEMS & WORLD
+// 3. DISTRICTS, HOSTILITY, DELIVERIES, BREACHING & WORLD STATE
 // =========================================================================
 const worldCanvas = document.getElementById('world-canvas'), wCtx = worldCanvas.getContext('2d');
 const TILE_SIZE = 44, MAP_SIZE = 64, MAX_SLOTS = 18, BOTTLE_CAPACITY = 5, DROPPED_TTL_SEC = 250;
 
 let worldGrid = [], wallHP = {}, placedProps = [], droppedItems = [], activeCrateProp = null;
 let npcs = [], bullets = [], birds = [], lastBirdCheckTime = 0, gameActive = false, gameAnimId = null;
-let districts = [], currentDistrictKey = '';
+let districts = [], currentDistrictKey = '', activeDelivery = null, availableContracts = [];
 
 const DISTRICT_ADJ = ["Foggy", "Outer", "Ash", "Hollow", "Bleak", "Soot", "Grim", "Lower", "Rusty", "Pale", "Silent", "Damp"];
 const DISTRICT_CITY = ["Lin", "Tigrad", "Vorsk", "Kholm", "Mire", "Grad", "Belk", "Zarya", "Narrows", "Basin", "Trench", "Gora"];
@@ -246,10 +259,10 @@ function generateDistricts() {
         used.add(c); return c;
     };
     districts = [
-        { qx: 0, qy: 0, name: makeName(), streetVision: 235, caveVision: 335, fogRgb: '36, 38, 41' },
-        { qx: 1, qy: 0, name: makeName(), streetVision: 170, caveVision: 310, fogRgb: '44, 46, 50' },
-        { qx: 0, qy: 1, name: makeName(), streetVision: 295, caveVision: 360, fogRgb: '30, 33, 36' },
-        { qx: 1, qy: 1, name: makeName(), streetVision: 205, caveVision: 325, fogRgb: '40, 39, 37' }
+        { qx: 0, qy: 0, name: makeName(), streetVision: 235, caveVision: 335, fogRgb: '36, 38, 41', hostile: false },
+        { qx: 1, qy: 0, name: makeName(), streetVision: 170, caveVision: 310, fogRgb: '44, 46, 50', hostile: Math.random() < 0.45 },
+        { qx: 0, qy: 1, name: makeName(), streetVision: 295, caveVision: 360, fogRgb: '30, 33, 36', hostile: Math.random() < 0.45 },
+        { qx: 1, qy: 1, name: makeName(), streetVision: 205, caveVision: 325, fogRgb: '40, 39, 37', hostile: true }
     ];
 }
 
@@ -258,11 +271,15 @@ let inventory = [], selectedItemUid = null, uidCounter = 1, craftSlotA = null, c
 
 const ITEM_TEMPLATES = [
     { key: 'pickaxe', name: 'Rusty Pickaxe', slots: 4, category: 'tool', value: 45, shopPrice: 80, desc: 'Digs slum walls 3x faster & harvests Slum Scrap/Alloy.' },
+    { key: 'scrap_knife', name: 'Scrap Knife', slots: 1, category: 'melee', damage: 42, value: 40, shopPrice: 65, desc: 'Sharp jagged blade for silent close-quarters defense.' },
+    { key: 'scrap_shield', name: 'Scrap Shield', slots: 3, category: 'shield', value: 65, shopPrice: 105, desc: 'Riveted sheet-metal shield. Hold to block front attacks & gunfire.' },
+    { key: 'wall_kit', name: 'Slum Wall Kit', slots: 2, category: 'wall_builder', value: 24, shopPrice: 40, desc: 'Reinforced rubble & rebar. Hold & click to build solid slum walls.' },
+    { key: 'courier_parcel', name: 'Sealed Courier Parcel', slots: 2, category: 'parcel', value: 260, desc: 'Locked contract cargo. Deliver to target NPC—or break open/sell to betray them.' },
     { key: 'bottle5l', name: '5L Water Bottle', slots: 3, category: 'container', value: 25, shopPrice: 45, desc: 'Empty 5L jug. Holds up to 5 Solids OR 5 Liquids (never both).' },
     { key: 'sleeping_bag', name: 'Sleeping Bag', slots: 3, category: 'bed', tileType: 7, value: 55, shopPrice: 95, desc: 'Equip & click to roll out. Sleep [E] to save progress.' },
     { key: 'bare_bed', name: 'Barebones Bed', slots: 5, category: 'bed', tileType: 3, value: 110, shopPrice: 180, desc: 'Equip & click to place bed. Sleep [E] to save & restore health.' },
-    { key: 'shone_crafted', name: 'Jury-Rigged Shone', slots: 1, category: 'phone', value: 200, desc: 'Offbrand slum phone (Circuit Board + 5L Bottle). Opens Weather, Local Trades & Deals [P].' },
-    { key: 'shone_original', name: 'Original Shone', slots: 1, category: 'phone', value: 950, shopPrice: 1200, desc: 'Factory pre-collapse Shone handset. Opens Weather, Local Trades & Deals [P].' },
+    { key: 'shone_crafted', name: 'Jury-Rigged Shone', slots: 1, category: 'phone', value: 200, desc: 'Offbrand slum phone. Opens Weather, SlumberMaps, Local Trades & Deals [P].' },
+    { key: 'shone_original', name: 'Original Shone', slots: 1, category: 'phone', value: 950, shopPrice: 1200, desc: 'Factory pre-collapse Shone handset. Opens Weather, SlumberMaps, Trades & Deals [P].' },
     { key: 'scrap_table', name: 'Scrap Table', slots: 4, category: 'prop', propSource: 'scavenge', solidBlock: true, value: 60, desc: 'Welded-sheet table. Hold & click to place.' },
     { key: 'slum_chair', name: 'Slum Chair', slots: 2, category: 'prop', propSource: 'scavenge', solidBlock: false, value: 30, desc: 'Metal folding chair. Hold & click to place.' },
     { key: 'worn_rug', name: 'Worn Rug', slots: 2, category: 'prop', propSource: 'scavenge', solidBlock: false, value: 35, desc: 'Frayed floor rug. Hold & click to place.' },
@@ -280,10 +297,10 @@ const ITEM_TEMPLATES = [
     { key: 'ore', name: 'Compressed Alloy', slots: 2, category: 'solid', value: 34, desc: 'Dense alloy mined from slum walls.' },
     { key: 'watch', name: 'Broken Gold Watch', slots: 1, category: 'solid', value: 130, desc: 'Pre-fall luxury relic.' },
     { key: 'circuit', name: 'Old Circuit Board', slots: 2, category: 'solid', value: 95, desc: 'Salvaged tower electronics. Combines with a 5L Bottle.' },
-    { key: 'scrap_pistol', name: 'Scrap Pistol', slots: 2, category: 'gun', ammoKey: 'ammo_scrap_pistol', pellets: 1, spread: 0.04, cooldown: 18, value: 160, shopPrice: 240, desc: 'Handmade single-shot pistol.' },
-    { key: 'solid_pistol', name: 'Solid Pistol', slots: 2, category: 'gun', ammoKey: 'ammo_solid_pistol', pellets: 1, spread: 0.02, cooldown: 14, value: 320, shopPrice: 480, desc: 'Pre-fall machined sidearm.' },
-    { key: 'scrap_shotty', name: 'Scrap Shotty', slots: 4, category: 'gun', ammoKey: 'ammo_scrap_shotty', pellets: 5, spread: 0.24, cooldown: 34, value: 450, shopPrice: 680, desc: 'Crude pipe shotgun firing 5-pellet spreads.' },
-    { key: 'solid_rifle', name: 'Solid Automatic Rifle', slots: 5, category: 'gun', ammoKey: 'ammo_solid_rifle', pellets: 1, spread: 0.05, cooldown: 7, value: 850, shopPrice: 1250, desc: 'Heavy pre-collapse auto-rifle.' },
+    { key: 'scrap_pistol', name: 'Scrap Pistol', slots: 2, category: 'gun', ammoKey: 'ammo_scrap_pistol', pellets: 1, damage: 38, spread: 0.04, cooldown: 18, value: 160, shopPrice: 240, desc: 'Handmade single-shot pistol.' },
+    { key: 'solid_pistol', name: 'Solid Pistol', slots: 2, category: 'gun', ammoKey: 'ammo_solid_pistol', pellets: 1, damage: 52, spread: 0.02, cooldown: 14, value: 320, shopPrice: 480, desc: 'Pre-fall machined sidearm.' },
+    { key: 'scrap_shotty', name: 'Scrap Shotty', slots: 4, category: 'gun', ammoKey: 'ammo_scrap_shotty', pellets: 5, damage: 24, spread: 0.24, cooldown: 34, value: 450, shopPrice: 680, desc: 'Crude pipe shotgun firing 5-pellet spreads.' },
+    { key: 'solid_rifle', name: 'Solid Automatic Rifle', slots: 5, category: 'gun', ammoKey: 'ammo_solid_rifle', pellets: 1, damage: 45, spread: 0.05, cooldown: 7, value: 850, shopPrice: 1250, desc: 'Heavy pre-collapse auto-rifle.' },
     { key: 'ammo_scrap_pistol', name: 'Scrap Pistol Ammo', slots: 1, category: 'ammo', count: 12, value: 15, shopPrice: 25, desc: '12 crude rounds for Scrap Pistol.' },
     { key: 'ammo_solid_pistol', name: 'Solid Pistol Ammo', slots: 1, category: 'ammo', count: 15, value: 28, shopPrice: 45, desc: '15 factory rounds for Solid Pistol.' },
     { key: 'ammo_scrap_shotty', name: 'Scrap Shotty Shells', slots: 1, category: 'ammo', count: 8, value: 35, shopPrice: 55, desc: '8 scrap shells for Scrap Shotty.' },
@@ -293,10 +310,10 @@ const ITEM_TEMPLATES = [
 const NPC_FIRST = ["Vanya", "Miro", "Sora", "Kael", "Dima", "Zed", "Talia", "Bram", "Niko", "Luka", "Rina", "Oleg"];
 const NPC_LAST = ["Ash", "Grime", "Rust", "Fogwalker", "Cinder", "Scrap", "Haze", "Vein", "Dust", "Soot"];
 const WANDERER_LINES = [
-    "Check your Shone weather app so Density Fog doesn't catch you off guard.",
-    "Aging Caves have free furniture sitting around, but don't sleep in those dusty beds.",
+    "Check SlumberMaps on your Shone before crossing into another district—some sectors turned hostile.",
+    "Careful digging tunnels: if a cave connects two street openings, fog pours in and it becomes a street.",
     "Save up 50,000 Rubleans and reach a Communication Board to leave the slums.",
-    "Sleep in a real bed or sleeping bag—passing out sends you back to your last sleep minus 100 Ɍ¥."
+    "Never steal a courier parcel unless you're ready for an entire district to hunt you down."
 ];
 
 const getUsedSlots = () => inventory.reduce((s, i) => s + i.slots, 0);
@@ -320,16 +337,84 @@ function carveCaveRoom(cx, cy, hw, hh, door, floor = 5) {
 function generateLocalTrades() {
     const pool = [
         { offerKey: 'watch', price: 110, seller: 'Miro Ash' }, { offerKey: 'circuit', price: 80, seller: 'Sora Vein' },
-        { offerKey: 'pickaxe', price: 65, seller: 'Dima Rust' }, { offerKey: 'shake', price: 90, seller: 'Talia Soot' },
-        { offerKey: 'scrap_pistol', price: 195, seller: 'Zed Grime' }, { offerKey: 'sleeping_bag', price: 75, seller: 'Oleg Haze' }
+        { offerKey: 'pickaxe', price: 65, seller: 'Dima Rust' }, { offerKey: 'scrap_shield', price: 90, seller: 'Talia Soot' },
+        { offerKey: 'scrap_knife', price: 55, seller: 'Zed Grime' }, { offerKey: 'wall_kit', price: 32, seller: 'Oleg Haze' }
     ].sort(() => Math.random() - 0.5);
     localTrades = pool.slice(0, 3).map((t, i) => ({ id: i + 1, ...t }));
+}
+
+function generateContracts() {
+    const recipients = npcs.filter(n => n.npcType !== 'wanderer');
+    if (recipients.length < 2) return;
+    availableContracts = [];
+    for (let i = 0; i < 3; i++) {
+        const target = recipients[(i * 3 + Math.floor(Math.random() * 2)) % recipients.length];
+        const dist = getDistrictAt(target.x, target.y);
+        const reward = dist.hostile ? 480 + Math.floor(Math.random() * 240) : 260 + Math.floor(Math.random() * 140);
+        availableContracts.push({
+            id: uidCounter++,
+            targetNpcId: target.id,
+            targetName: target.name,
+            targetRole: target.role,
+            targetDistrict: dist.name,
+            throughHostile: dist.hostile || districts.some(d => d.hostile),
+            x: target.x,
+            y: target.y,
+            reward
+        });
+    }
+}
+
+function triggerDeliveryBetrayal(reasonMsg) {
+    if (!activeDelivery) return;
+    const targetDist = districts.find(d => d.name === activeDelivery.targetDistrict) || getDistrictAt(activeDelivery.x, activeDelivery.y);
+    if (targetDist) targetDist.hostile = true;
+    npcs.forEach(n => {
+        if (n.npcType === 'wanderer' && getDistrictAt(n.x, n.y).name === targetDist.name) {
+            n.hostile = true;
+            n.role = 'HOSTILE SCAVENGER';
+            n.color = '#d9534f';
+        }
+    });
+    showToast(`CONSEQUENCE: ${reasonMsg} ${targetDist.name.toUpperCase()} IS NOW HOSTILE!`);
+    activeDelivery = null;
+}
+
+// Cave-to-Street Breaching: if a cave connects to >=2 separate street openings, it becomes a street
+function checkCaveStreetBreach(startTx, startTy) {
+    if (![5, 8].includes(worldGrid[startTy][startTx])) return;
+    const visited = new Set([`${startTx},${startTy}`]);
+    const queue = [{ x: startTx, y: startTy }];
+    const caveCells = [];
+    const streetContacts = new Set();
+
+    while (queue.length > 0) {
+        const cur = queue.shift();
+        caveCells.push(cur);
+        [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx, dy]) => {
+            const nx = cur.x + dx, ny = cur.y + dy;
+            if (nx < 0 || ny < 0 || nx >= MAP_SIZE || ny >= MAP_SIZE) return;
+            const t = worldGrid[ny][nx];
+            if (t === 0 || t === 4 || t === 6) streetContacts.add(`${nx},${ny}`);
+            else if ([3, 5, 7, 8, 9].includes(t)) {
+                const k = `${nx},${ny}`;
+                if (!visited.has(k)) { visited.add(k); queue.push({ x: nx, y: ny }); }
+            }
+        });
+    }
+
+    if (streetContacts.size >= 2) {
+        caveCells.forEach(({ x, y }) => {
+            if (worldGrid[y][x] === 5 || worldGrid[y][x] === 8) worldGrid[y][x] = 0;
+        });
+        showToast("TUNNEL BREACHED TO STREET! Fog pours in—cave warmth lost.");
+    }
 }
 
 function generateSlumWorld() {
     generateDistricts();
     worldGrid = Array.from({ length: MAP_SIZE }, () => Array(MAP_SIZE).fill(1));
-    wallHP = {}; placedProps = []; droppedItems = []; activeCrateProp = null; npcs = []; bullets = []; birds = []; myPostedDeals = [];
+    wallHP = {}; placedProps = []; droppedItems = []; activeCrateProp = null; npcs = []; bullets = []; birds = []; myPostedDeals = []; activeDelivery = null;
     generateLocalTrades();
     weatherState = { countdownSec: 300, activeType: null, activeRemainingSec: 0, seepProgress: 0, targetDistrictName: '', nextType: 'DENSITY', nextDistrictName: '', convertedCaveCoords: [] };
     scheduleNextWeather();
@@ -363,7 +448,7 @@ function generateSlumWorld() {
             id: `${c.type}_${i}`, name, role: c.type === 'broker' ? 'EXCHANGE BROKER' : (c.type === 'gunshop' ? 'GUN SHOP' : 'UNIVERSHOP'),
             npcType: c.type, caveBounds: { minX: c.cx - c.hw, maxX: c.cx + c.hw, minY: c.cy - c.hh, maxY: c.cy + c.hh },
             rareOffers, hasRareScrapGun: Math.random() < 0.35, rareGunKey: Math.random() < 0.65 ? 'scrap_pistol' : 'scrap_shotty',
-            homeX: hx, homeY: hy, x: hx, y: hy, angle: Math.random() * 6.283, moveTimer: 40, isMoving: false,
+            homeX: hx, homeY: hy, x: hx, y: hy, angle: Math.random() * 6.283, moveTimer: 40, isMoving: false, hp: 100, hostile: false,
             color: c.type === 'broker' ? '#e0a952' : (c.type === 'gunshop' ? '#c95b5b' : '#6ec49c')
         });
     });
@@ -380,12 +465,21 @@ function generateSlumWorld() {
     for (let y = 5; y <= 56; y++) for (let x = 12; x <= 55; x++) if (worldGrid[y][x] === 0 && Math.hypot(x - 12, y - 8) > 3) streetTiles.push({ x, y });
     streetTiles.sort(() => Math.random() - 0.5);
     for (let i = 0; i < Math.min(36, streetTiles.length); i++) worldGrid[streetTiles[i].y][streetTiles[i].x] = 4;
-    for (let i = 36; i < Math.min(46, streetTiles.length); i++) {
+    for (let i = 36; i < Math.min(50, streetTiles.length); i++) {
         const t = streetTiles[i], hx = (t.x + 0.5) * TILE_SIZE, hy = (t.y + 0.5) * TILE_SIZE;
-        npcs.push({ id: `w_${i}`, name: `${NPC_FIRST[Math.floor(Math.random() * NPC_FIRST.length)]} ${NPC_LAST[Math.floor(Math.random() * NPC_LAST.length)]}`, role: 'SLUM SCAVENGER', npcType: 'wanderer', homeX: hx, homeY: hy, x: hx, y: hy, angle: Math.random() * 6.283, moveTimer: 30, isMoving: true, color: '#7da2b8' });
+        const dist = getDistrictAt(hx, hy);
+        const isHostile = dist.hostile && Math.random() < 0.65;
+        npcs.push({
+            id: `w_${i}`, name: `${NPC_FIRST[Math.floor(Math.random() * NPC_FIRST.length)]} ${NPC_LAST[Math.floor(Math.random() * NPC_LAST.length)]}`,
+            role: isHostile ? 'HOSTILE SCAVENGER' : 'SLUM SCAVENGER', npcType: 'wanderer',
+            homeX: hx, homeY: hy, x: hx, y: hy, angle: Math.random() * 6.283, moveTimer: 30, isMoving: true,
+            hp: isHostile ? 85 : 100, hostile: isHostile, attackCd: 0,
+            color: isHostile ? '#d9534f' : '#7da2b8'
+        });
     }
     for (let y = 3; y < MAP_SIZE - 3; y++) for (let x = 3; x < MAP_SIZE - 3; x++) if (worldGrid[y][x] === 1 && Math.random() < 0.14) worldGrid[y][x] = 2;
 
+    generateContracts();
     inventory = []; selectedItemUid = null; saveGameProgress(); checkKienAge(); updateHUD();
 }
 
@@ -397,7 +491,7 @@ function saveGameProgress() {
         const gridSnap = worldGrid.map(r => [...r]);
         weatherState.convertedCaveCoords.forEach(({ x, y }) => { if (gridSnap[y] && gridSnap[y][x] === 8) gridSnap[y][x] = 5; });
         localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify({
-            worldGrid: gridSnap, placedProps, droppedItems, npcs, districts, localTrades, myPostedDeals,
+            worldGrid: gridSnap, placedProps, droppedItems, npcs, districts, localTrades, myPostedDeals, activeDelivery, availableContracts,
             player: { x: player.x, y: player.y, angle: player.angle, rubleans: player.rubleans, health: player.health, hunger: player.hunger, thirst: player.thirst, equippedId: player.equippedId },
             inventory, uidCounter, userBirthMonth, userBirthDay
         }));
@@ -410,9 +504,11 @@ function loadSavedProgress() {
         const d = JSON.parse(localStorage.getItem(SAVE_STORAGE_KEY));
         if (!d || !d.worldGrid || !d.player) return false;
         worldGrid = d.worldGrid; placedProps = d.placedProps || []; droppedItems = d.droppedItems || []; activeCrateProp = null;
-        npcs = (d.npcs || []).map(n => ({ homeX: n.x, homeY: n.y, moveTimer: 40, isMoving: n.npcType === 'wanderer', ...n }));
+        npcs = (d.npcs || []).map(n => ({ homeX: n.x, homeY: n.y, moveTimer: 40, isMoving: n.npcType === 'wanderer', hp: 100, hostile: false, attackCd: 0, ...n }));
         districts = d.districts || []; if (!districts.length) generateDistricts();
         localTrades = d.localTrades || []; myPostedDeals = d.myPostedDeals || [];
+        activeDelivery = d.activeDelivery || null; availableContracts = d.availableContracts || [];
+        if (!availableContracts.length) generateContracts();
         Object.assign(player, d.player); if (player.health === undefined) player.health = 100;
         inventory = d.inventory || []; uidCounter = d.uidCounter || 1; wallHP = {}; bullets = []; birds = []; currentDistrictKey = '';
         weatherState = { countdownSec: 300, activeType: null, activeRemainingSec: 0, seepProgress: 0, targetDistrictName: '', nextType: 'DENSITY', nextDistrictName: '', convertedCaveCoords: [] };
@@ -445,16 +541,17 @@ const hasShonePhone = () => inventory.some(i => i.key === 'shone_crafted' || i.k
 
 function updateHUD() {
     const zone = getCurrentZoneType();
-    AudioSystem.syncEnvironment(zone !== 'street');
+    AudioSystem.syncZone(zone);
     const dist = getDistrictAt(player.x, player.y);
-    if (dist.name !== currentDistrictKey) { currentDistrictKey = dist.name; if (gameActive) showToast(`Entered District: ${dist.name.toUpperCase()}`); }
-    document.getElementById('hud-district').textContent = `DISTRICT: ${dist.name.toUpperCase()}`;
+    if (dist.name !== currentDistrictKey) {
+        currentDistrictKey = dist.name;
+        if (gameActive) showToast(`Entered District: ${dist.name.toUpperCase()}${dist.hostile ? ' [HOSTILE SECTOR]' : ''}`);
+    }
+    document.getElementById('hud-district').textContent = `DISTRICT: ${dist.name.toUpperCase()}${dist.hostile ? ' [HOSTILE]' : ''}`;
 
     const zoneEl = document.getElementById('hud-zone');
     zoneEl.textContent = zone === 'warm_cave' ? 'INDOOR: SLUM CAVE (WARM)' : (zone === 'aging_cave' ? 'INDOOR: AGING CAVE (COLD / WEIRD)' : 'OUTSIDE: FOGGY STREET');
     zoneEl.className = 'hud-zone ' + (zone === 'warm_cave' ? 'zone-cave' : (zone === 'aging_cave' ? 'zone-aging' : 'zone-street'));
-
-    // Keep HUD weather alert hidden so the Shone Weather App stays purposeful
     document.getElementById('hud-weather-alert').style.display = 'none';
 
     document.getElementById('hud-rubleans').textContent = player.rubleans.toLocaleString();
@@ -472,15 +569,49 @@ function updateHUD() {
 }
 
 // =========================================================================
-// 5. ACTIONS: DIGGING, PROPS, BEDS, DROPPED ITEMS & GUNS
+// 5. ACTIONS: DIGGING, WALL BUILDING, KNIFE/SHIELD, GUNS & PROPS
 // =========================================================================
 function primaryHandAction() {
     const eq = inventory.find(i => i.uid === player.equippedId);
     if (eq && eq.category === 'gun') fireEquippedGun(eq);
+    else if (eq && eq.category === 'melee') swingMeleeWeapon(eq);
+    else if (eq && eq.category === 'shield') { player.swingTimer = 8; showToast("Scrap Shield raised—blocking front attacks!"); }
+    else if (eq && eq.category === 'wall_builder') buildSlumWall(eq);
     else if (eq && eq.category === 'bed') placeEquippedBed(eq);
     else if (eq && eq.category === 'prop') placeEquippedProp(eq);
     else if (eq && eq.category === 'phone') openShonePhone();
     else digWallInFront();
+}
+
+function swingMeleeWeapon(knife) {
+    player.swingTimer = 10;
+    const hitX = player.x + Math.cos(player.angle) * 34, hitY = player.y + Math.sin(player.angle) * 34;
+    for (let i = npcs.length - 1; i >= 0; i--) {
+        const n = npcs[i];
+        if (Math.hypot(n.x - hitX, n.y - hitY) < 34) {
+            n.hp -= knife.damage;
+            if (!n.hostile) { n.hostile = true; n.role = 'HOSTILE SCAVENGER'; n.color = '#d9534f'; }
+            if (n.hp <= 0) {
+                npcs.splice(i, 1);
+                droppedItems.push({ id: uidCounter++, x: n.x, y: n.y, item: { uid: uidCounter++, ...ITEM_TEMPLATES.find(t => t.key === 'scrap'), storedMode: null, storedItems: [] }, ttlSec: DROPPED_TTL_SEC });
+                showToast(`Defeated ${n.name} with Scrap Knife!`);
+            } else showToast(`Slashed ${n.name} (${n.hp} HP left)!`);
+            return;
+        }
+    }
+    digWallInFront();
+}
+
+function buildSlumWall(kit) {
+    const tx = Math.floor((player.x + Math.cos(player.angle) * 38) / TILE_SIZE), ty = Math.floor((player.y + Math.sin(player.angle) * 38) / TILE_SIZE);
+    if (tx <= 1 || ty <= 1 || tx >= MAP_SIZE - 2 || ty >= MAP_SIZE - 2) return;
+    if (![0, 5, 8].includes(worldGrid[ty][tx])) { showToast("Can only build walls on open floor tiles!"); return; }
+    if (tx === Math.floor(player.x / TILE_SIZE) && ty === Math.floor(player.y / TILE_SIZE)) { showToast("Step back before building a wall here!"); return; }
+    worldGrid[ty][tx] = 1;
+    inventory = inventory.filter(i => i.uid !== kit.uid);
+    player.equippedId = null;
+    updateHUD();
+    showToast("Built reinforced Slum Wall!");
 }
 
 function placeEquippedBed(bed) {
@@ -512,7 +643,7 @@ function fireEquippedGun(gun) {
     player.fireCooldown = gun.cooldown; player.swingTimer = 6;
     for (let p = 0; p < gun.pellets; p++) {
         const a = player.angle + (Math.random() - 0.5) * gun.spread;
-        bullets.push({ x: player.x + Math.cos(player.angle) * 18, y: player.y + Math.sin(player.angle) * 18, vx: Math.cos(a) * 12, vy: Math.sin(a) * 12, life: 32 });
+        bullets.push({ x: player.x + Math.cos(player.angle) * 18, y: player.y + Math.sin(player.angle) * 18, vx: Math.cos(a) * 12, vy: Math.sin(a) * 12, damage: gun.damage || 35, fromPlayer: true, life: 32 });
     }
     updateHUD();
 }
@@ -528,15 +659,33 @@ function digWallInFront() {
     wallHP[k] -= hasPick ? 45 : 15;
     if (wallHP[k] <= 0) {
         worldGrid[ty][tx] = 5; delete wallHP[k];
-        if (hasPick) { const d = tile === 2 ? 'ore' : 'scrap'; addItemToBag(d) && showToast(`Carved Slum Cave & harvested ${d.toUpperCase()}!`); }
+        checkCaveStreetBreach(tx, ty);
+        if (hasPick) { const d = tile === 2 ? 'ore' : 'scrap'; addItemToBag(d) && showToast(`Carved space & harvested ${d.toUpperCase()}!`); }
         else showToast("Carved Slum Cave space!");
     }
 }
 
 function interactNearby() {
-    for (const npc of npcs) if (Math.hypot(npc.x - player.x, npc.y - player.y) < TILE_SIZE * 1.45) { openNPCDialogue(npc); return; }
+    for (const npc of npcs) {
+        if (!npc.hostile && Math.hypot(npc.x - player.x, npc.y - player.y) < TILE_SIZE * 1.45) {
+            if (activeDelivery && activeDelivery.targetNpcId === npc.id) {
+                const parcelIdx = inventory.findIndex(i => i.key === 'courier_parcel');
+                if (parcelIdx !== -1) {
+                    inventory.splice(parcelIdx, 1);
+                    player.rubleans += activeDelivery.reward;
+                    AudioSystem.playSFX('money');
+                    showToast(`DELIVERY COMPLETE! ${npc.name} paid +${activeDelivery.reward} Rubleans!`);
+                    activeDelivery = null;
+                    generateContracts();
+                    updateHUD();
+                    return;
+                }
+            }
+            openNPCDialogue(npc);
+            return;
+        }
+    }
 
-    // Pick up dropped items on the ground first
     for (let i = droppedItems.length - 1; i >= 0; i--) {
         const d = droppedItems[i];
         if (Math.hypot(d.x - player.x, d.y - player.y) < TILE_SIZE * 1.1) {
@@ -579,19 +728,20 @@ function interactNearby() {
 
 function digTrashPile() {
     const r = Math.random();
-    if (r < 0.16) { const c = 15 + Math.floor(Math.random() * 86); player.rubleans += c; AudioSystem.playSFX('money'); updateHUD(); showToast(`TRASH PILE: Found ${c} Rubleans!`); }
-    else if (r < 0.27) addItemToBag('bottle5l') && showToast("TRASH PILE: Found a 5L Water Bottle!");
-    else if (r < 0.37) addItemToBag('pickaxe') && showToast("TRASH PILE: Found a Rusty Pickaxe!");
-    else if (r < 0.45) addItemToBag('sleeping_bag') && showToast("TRASH PILE: Found a Sleeping Bag!");
-    else if (r < 0.55) addItemToBag('water') && showToast("TRASH PILE: Found Murky Water (1L)!");
-    else if (r < 0.62) addItemToBag('tea') && showToast("TRASH PILE: Found Cold Slum Tea!");
-    else if (r < 0.70) addItemToBag('tincan') && showToast("TRASH PILE: Found Canned Beans!");
-    else if (r < 0.76) addItemToBag('jerky') && showToast("TRASH PILE: Found Mystery Jerky!");
-    else if (r < 0.82) addItemToBag('slum_chair') && showToast("TRASH PILE: Salvaged a Slum Chair!");
-    else if (r < 0.87) addItemToBag('worn_rug') && showToast("TRASH PILE: Salvaged a Worn Rug!");
-    else if (r < 0.91) addItemToBag('scrap_table') && showToast("TRASH PILE: Salvaged a Scrap Table!");
-    else if (r < 0.95) addItemToBag('storage_crate') && showToast("TRASH PILE: Salvaged a Wooden Storage Crate!");
-    else if (r < 0.98) { if (addItemToBag('circuit')) { AudioSystem.playSFX('rare'); showToast("TRASH PILE: RARE! Old Circuit Board!"); } }
+    if (r < 0.15) { const c = 15 + Math.floor(Math.random() * 86); player.rubleans += c; AudioSystem.playSFX('money'); updateHUD(); showToast(`TRASH PILE: Found ${c} Rubleans!`); }
+    else if (r < 0.25) addItemToBag('bottle5l') && showToast("TRASH PILE: Found a 5L Water Bottle!");
+    else if (r < 0.34) addItemToBag('pickaxe') && showToast("TRASH PILE: Found a Rusty Pickaxe!");
+    else if (r < 0.41) addItemToBag('scrap_knife') && showToast("TRASH PILE: Found a Scrap Knife!");
+    else if (r < 0.48) addItemToBag('sleeping_bag') && showToast("TRASH PILE: Found a Sleeping Bag!");
+    else if (r < 0.57) addItemToBag('water') && showToast("TRASH PILE: Found Murky Water (1L)!");
+    else if (r < 0.64) addItemToBag('tea') && showToast("TRASH PILE: Found Cold Slum Tea!");
+    else if (r < 0.72) addItemToBag('tincan') && showToast("TRASH PILE: Found Canned Beans!");
+    else if (r < 0.78) addItemToBag('jerky') && showToast("TRASH PILE: Found Mystery Jerky!");
+    else if (r < 0.84) addItemToBag('slum_chair') && showToast("TRASH PILE: Salvaged a Slum Chair!");
+    else if (r < 0.89) addItemToBag('worn_rug') && showToast("TRASH PILE: Salvaged a Worn Rug!");
+    else if (r < 0.93) addItemToBag('scrap_table') && showToast("TRASH PILE: Salvaged a Scrap Table!");
+    else if (r < 0.96) addItemToBag('storage_crate') && showToast("TRASH PILE: Salvaged a Wooden Storage Crate!");
+    else if (r < 0.985) { if (addItemToBag('circuit')) { AudioSystem.playSFX('rare'); showToast("TRASH PILE: RARE! Old Circuit Board!"); } }
     else { if (addItemToBag('watch')) { AudioSystem.playSFX('rare'); showToast("TRASH PILE: RARE! Broken Gold Watch!"); } }
 }
 
@@ -628,6 +778,14 @@ function renderInventoryUI() {
 
     const addBtn = (label, fn) => { const b = document.createElement('button'); b.className = 'action-mini-btn'; b.textContent = label; b.onclick = fn; inspectorActions.appendChild(b); };
 
+    if (sel.key === 'courier_parcel') addBtn('KEEP / BREAK OPEN PARCEL', () => {
+        inventory = inventory.filter(i => i.uid !== sel.uid);
+        selectedItemUid = null;
+        addItemToBag('watch');
+        triggerDeliveryBetrayal('You broke open the courier parcel!');
+        updateHUD(); renderInventoryUI();
+    });
+
     if (sel.hungerRestore || sel.thirstRestore) addBtn(sel.category === 'liquid' ? 'DRINK' : 'EAT', () => {
         player.hunger = Math.max(0, Math.min(100, player.hunger + (sel.hungerRestore || 0)));
         player.thirst = Math.max(0, Math.min(100, player.thirst + (sel.thirstRestore || 0)));
@@ -637,7 +795,7 @@ function renderInventoryUI() {
 
     if (sel.category === 'phone') addBtn('OPEN SHONE', () => { closeInventory(); openShonePhone(); });
 
-    if (sel.category !== 'ammo') addBtn(player.equippedId === sel.uid ? 'UNEQUIP' : 'HOLD IN HANDS', () => {
+    if (sel.category !== 'ammo' && sel.category !== 'parcel') addBtn(player.equippedId === sel.uid ? 'UNEQUIP' : 'HOLD IN HANDS', () => {
         player.equippedId = (player.equippedId === sel.uid) ? null : sel.uid; updateHUD(); renderInventoryUI();
     });
 
@@ -657,15 +815,8 @@ function renderInventoryUI() {
         inventory.push(nxt); updateHUD(); renderInventoryUI();
     });
 
-    // Drop physically onto the ground (despawns in 250s)
     addBtn('DROP', () => {
-        droppedItems.push({
-            id: uidCounter++,
-            x: player.x + (Math.random() - 0.5) * 18,
-            y: player.y + (Math.random() - 0.5) * 18,
-            item: { ...sel },
-            ttlSec: DROPPED_TTL_SEC
-        });
+        droppedItems.push({ id: uidCounter++, x: player.x + (Math.random() - 0.5) * 18, y: player.y + (Math.random() - 0.5) * 18, item: { ...sel }, ttlSec: DROPPED_TTL_SEC });
         inventory = inventory.filter(i => i.uid !== sel.uid);
         if (player.equippedId === sel.uid) player.equippedId = null;
         selectedItemUid = null; updateHUD(); renderInventoryUI();
@@ -677,14 +828,15 @@ document.getElementById('btn-open-inv').addEventListener('click', openInventory)
 document.getElementById('close-inv-btn').addEventListener('click', closeInventory);
 
 // =========================================================================
-// 7. CRAFTING & SHONE PHONE
+// 7. CRAFTING & SHONE PHONE (WEATHER, SLUMBERMAPS, TRADES, DEALS)
 // =========================================================================
 const craftModal = document.getElementById('craft-modal');
 const CRAFT_RECIPES = [
-    { a: 'circuit', b: 'bottle5l', resultKey: 'shone_crafted', note: 'Jury-Rigged Shone (Worth 200 Ɍ¥ | Unlocks Weather, Local Trades & Deals)' },
+    { a: 'circuit', b: 'bottle5l', resultKey: 'shone_crafted', note: 'Jury-Rigged Shone (Worth 200 Ɍ¥ | Unlocks Weather, SlumberMaps, Trades & Deals)' },
     { a: 'tea', b: 'bottle5l', resultKey: 'water', note: 'Murky Water (1L) — Filtered cold slum tea through a 5L bottle... what a trade.' },
-    { a: 'scrap', b: 'scrap', resultKey: 'ammo_scrap_pistol', note: 'Scrap Pistol Ammo (12 crude rounds hammered from scrap)' },
-    { a: 'ore', b: 'scrap', resultKey: 'pickaxe', note: 'Rusty Pickaxe forged from Compressed Alloy & Slum Scrap' }
+    { a: 'scrap', b: 'scrap', resultKey: 'scrap_knife', note: 'Scrap Knife — Ground jagged blade for close defense' },
+    { a: 'scrap', b: 'ore', resultKey: 'scrap_shield', note: 'Scrap Shield — Heavy riveted shield that blocks front damage' },
+    { a: 'ore', b: 'ore', resultKey: 'wall_kit', note: 'Slum Wall Kit — Build solid slum walls to seal tunnels' }
 ];
 const findRecipeMatch = (a, b) => (a && b) ? (CRAFT_RECIPES.find(r => (r.a === a.key && r.b === b.key) || (r.a === b.key && r.b === a.key)) || null) : null;
 
@@ -730,6 +882,40 @@ function renderShoneTab() {
             : `<div style="color:#80e27e;margin-bottom:8px;">SKIES CLEAR — Next weather event in ${Math.ceil(weatherState.countdownSec)}s</div>`;
         const fc = weatherState.nextType === 'DENSITY' ? `Next district to be Engulfed: <strong style="color:#ff9e8e;">${weatherState.nextDistrictName}</strong> (DENSITY FOG)` : `Watch out for rain in <strong style="color:#7cc4fa;">${weatherState.nextDistrictName}</strong>`;
         shoneBody.innerHTML = `<div style="font-size:0.78rem;color:#888;margin-bottom:6px;">SLUM ATMOSPHERIC RADAR</div>${act}<div style="padding:10px;border:1px dashed #555;background:#14181c;">${fc}</div>`;
+    } else if (activeShoneTab === 'maps') {
+        shoneBody.innerHTML = `<div style="font-size:0.78rem;color:#888;margin-bottom:6px;">SLUMBERMAPS // SECTOR HOSTILITY & COURIER ROUTES</div>`;
+        const grid = document.createElement('div');
+        grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;';
+        districts.forEach(d => {
+            const here = getDistrictAt(player.x, player.y).name === d.name;
+            const box = document.createElement('div');
+            box.style.cssText = `padding:7px;border:1px solid ${d.hostile ? '#a84444' : '#4a6b52'};background:${d.hostile ? '#261414' : '#141e17'};font-size:0.74rem;`;
+            box.innerHTML = `<strong>${d.name}</strong>${here ? ' [YOU]' : ''}<br><span style="color:${d.hostile ? '#ff8a80' : '#80e27e'};">${d.hostile ? 'HOSTILE SECTOR' : 'NEUTRAL'}</span>`;
+            grid.appendChild(box);
+        });
+        shoneBody.appendChild(grid);
+
+        if (activeDelivery) {
+            const box = document.createElement('div');
+            box.style.cssText = 'padding:8px;border:1px dashed #6ec6ff;background:#131b22;font-size:0.78rem;';
+            box.innerHTML = `<strong>ACTIVE ROUTE:</strong> Deliver to <strong>${activeDelivery.targetName}</strong> (${activeDelivery.targetRole}) in <strong>${activeDelivery.targetDistrict}</strong> for <strong>${activeDelivery.reward} Ɍ¥</strong>.<br><span style="color:#888;">Dotted line & arrow active on HUD.</span>`;
+            shoneBody.appendChild(box);
+        } else {
+            const list = document.createElement('div'); list.className = 'exchange-list';
+            availableContracts.forEach(c => {
+                const r = document.createElement('div'); r.className = 'exchange-row';
+                r.innerHTML = `<span><strong>${c.targetName}</strong> (${c.targetDistrict}${c.throughHostile ? ' ⚠' : ''})</span><button class="action-mini-btn">ACCEPT (${c.reward} Ɍ¥)</button>`;
+                r.querySelector('button').onclick = () => {
+                    if (addItemToBag('courier_parcel')) {
+                        activeDelivery = { ...c };
+                        renderShoneTab();
+                        showToast(`Accepted delivery to ${c.targetName}! Follow the dotted route.`);
+                    }
+                };
+                list.appendChild(r);
+            });
+            shoneBody.appendChild(list);
+        }
     } else if (activeShoneTab === 'trades') {
         shoneBody.innerHTML = `<div style="font-size:0.78rem;color:#888;margin-bottom:6px;">LOCAL SLUM LISTINGS:</div>`;
         const list = document.createElement('div'); list.className = 'exchange-list';
@@ -751,6 +937,7 @@ function renderShoneTab() {
             row.innerHTML = `<span>${item.name}</span><button class="action-mini-btn">POST (${dp} Ɍ¥)</button>`;
             row.querySelector('button').onclick = () => {
                 inventory = inventory.filter(i => i.uid !== item.uid); if (player.equippedId === item.uid) player.equippedId = null;
+                if (item.key === 'courier_parcel') triggerDeliveryBetrayal('You auctioned off a client\'s courier parcel!');
                 myPostedDeals.push({ id: uidCounter++, name: item.name, price: dp, timerSec: 25 }); updateHUD(); renderShoneTab();
             };
             list.appendChild(row);
@@ -810,12 +997,12 @@ function openNPCDialogue(npc) {
         talkDialogue.textContent = `"Put your salvage on the counter."`; exchangeSection.style.display = 'block';
         exchangeSubtitle.textContent = 'EXCHANGE COUNTER:'; renderExchangeList(npc);
     } else if (npc.npcType === 'gunshop') {
-        talkDialogue.textContent = `"Four guns on the rack, four ammo types in the crate."`; exchangeSection.style.display = 'block';
-        exchangeSubtitle.textContent = 'GUN SHOP:'; renderShopCatalog(['scrap_pistol', 'ammo_scrap_pistol', 'solid_pistol', 'ammo_solid_pistol', 'scrap_shotty', 'ammo_scrap_shotty', 'solid_rifle', 'ammo_solid_rifle']);
+        talkDialogue.textContent = `"Knives, shields, four guns on the rack, four ammo types in the crate."`; exchangeSection.style.display = 'block';
+        exchangeSubtitle.textContent = 'GUN SHOP:'; renderShopCatalog(['scrap_knife', 'scrap_shield', 'scrap_pistol', 'ammo_scrap_pistol', 'solid_pistol', 'ammo_solid_pistol', 'scrap_shotty', 'ammo_scrap_shotty', 'solid_rifle', 'ammo_solid_rifle']);
     } else if (npc.npcType === 'univershop') {
-        talkDialogue.textContent = `"Original Shone handsets, lamps, candles, weeds, food, beds & ammo."`; exchangeSection.style.display = 'block';
+        talkDialogue.textContent = `"Original Shone handsets, wall kits, knives, lamps, candles, food, beds & ammo."`; exchangeSection.style.display = 'block';
         exchangeSubtitle.textContent = 'UNIVERSHOP:';
-        const k = ['shone_original', 'oil_lamp', 'flickering_candle', 'potted_weed', 'water', 'tea', 'ration', 'tincan', 'jerky', 'bottle5l', 'pickaxe', 'sleeping_bag', 'bare_bed', 'ammo_scrap_pistol', 'ammo_solid_pistol', 'ammo_scrap_shotty', 'ammo_solid_rifle'];
+        const k = ['shone_original', 'wall_kit', 'scrap_knife', 'scrap_shield', 'oil_lamp', 'flickering_candle', 'potted_weed', 'water', 'tea', 'ration', 'tincan', 'jerky', 'bottle5l', 'pickaxe', 'sleeping_bag', 'bare_bed', 'ammo_scrap_pistol', 'ammo_solid_pistol', 'ammo_scrap_shotty', 'ammo_solid_rifle'];
         if (npc.hasRareScrapGun) k.push(npc.rareGunKey); renderShopCatalog(k);
     } else { talkDialogue.textContent = `"${WANDERER_LINES[Math.floor(Math.random() * WANDERER_LINES.length)]}"`; exchangeSection.style.display = 'none'; }
     talkModal.style.display = 'flex';
@@ -844,6 +1031,7 @@ function renderExchangeList(npc) {
         r.querySelector('button').onclick = () => {
             player.rubleans += tot; AudioSystem.playSFX('money'); inventory = inventory.filter(i => i.uid !== item.uid);
             if (player.equippedId === item.uid) player.equippedId = null;
+            if (item.key === 'courier_parcel') triggerDeliveryBetrayal('You sold a client\'s courier parcel to a broker!');
             if (item.category === 'prop') brokerPlaceSoldFurniture(npc, item);
             updateHUD(); renderExchangeList(npc); showToast(`Exchanged ${item.name} for +${tot} Rubleans!`);
         };
@@ -884,7 +1072,7 @@ function openCommunicationBoard() {
 document.getElementById('close-talk-btn').addEventListener('click', () => { activeCrateProp = null; talkModal.style.display = 'none'; });
 
 // =========================================================================
-// 9. LOOP, GRADUAL DENSITY SEEPING, DROPPED ITEM DESPAWN & RENDERING
+// 9. LOOP, HOSTILE SCAVENGERS, SHIELD BLOCKING, DOTTED ROUTE & RENDERING
 // =========================================================================
 const keys = {}; let joyVec = { x: 0, y: 0 };
 window.addEventListener('keydown', e => {
@@ -926,17 +1114,29 @@ document.getElementById('mob-btn-dig').addEventListener('click', primaryHandActi
 const isWallAt = (px, py) => { const tx = Math.floor(px / TILE_SIZE), ty = Math.floor(py / TILE_SIZE); return (tx < 0 || ty < 0 || tx >= MAP_SIZE || ty >= MAP_SIZE) ? true : (worldGrid[ty][tx] === 1 || worldGrid[ty][tx] === 2); };
 const isSolidCollisionAt = (px, py) => isWallAt(px, py) || placedProps.some(p => p.solidBlock && p.tx === Math.floor(px / TILE_SIZE) && p.ty === Math.floor(py / TILE_SIZE));
 
+function damagePlayer(amount, sourceAngle) {
+    const eq = inventory.find(i => i.uid === player.equippedId);
+    if (eq && eq.category === 'shield' && sourceAngle !== undefined) {
+        const diff = Math.abs(Math.atan2(Math.sin(sourceAngle - player.angle), Math.cos(sourceAngle - player.angle)));
+        if (diff > Math.PI * 0.45) {
+            player.health = Math.max(0, player.health - amount * 0.15);
+            showToast("Scrap Shield deflected the blow!");
+            return;
+        }
+    }
+    player.health = Math.max(0, player.health - amount);
+}
+
 function updateTimersAndWorld(dt) {
     if (!weatherState.activeType) {
         weatherState.countdownSec -= dt;
         if (weatherState.countdownSec <= 0) triggerWeatherEvent();
     } else {
         weatherState.activeRemainingSec -= dt;
-        weatherState.seepProgress = Math.min(1, weatherState.seepProgress + dt / 18); // Seeps in slowly over 18s
+        weatherState.seepProgress = Math.min(1, weatherState.seepProgress + dt / 18);
         if (weatherState.activeRemainingSec <= 0) endWeatherEvent();
     }
 
-    // Despawn ground dropped items after 250s
     for (let i = droppedItems.length - 1; i >= 0; i--) {
         droppedItems[i].ttlSec -= dt;
         if (droppedItems[i].ttlSec <= 0) droppedItems.splice(i, 1);
@@ -974,14 +1174,59 @@ function updatePlayerAndEntities(dt, now, w, h) {
     if (inActiveDensity && weatherState.seepProgress > 0.25) {
         player.health = Math.max(0, player.health - (3.4 * weatherState.seepProgress) * dt);
     }
-    if (player.health <= 0) { handlePlayerDeath(inActiveDensity ? 'Engulfed by Density Fog' : 'Starvation & Dehydration'); return; }
 
     if (player.swingTimer > 0) player.swingTimer--;
     if (player.fireCooldown > 0) player.fireCooldown--;
-    for (let i = bullets.length - 1; i >= 0; i--) { const b = bullets[i]; b.x += b.vx; b.y += b.vy; if (--b.life <= 0 || isWallAt(b.x, b.y)) bullets.splice(i, 1); }
 
+    // Bullet collisions with hostile NPCs or player
+    for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i]; b.x += b.vx; b.y += b.vy;
+        let hit = false;
+        if (b.fromPlayer) {
+            for (let j = npcs.length - 1; j >= 0; j--) {
+                const n = npcs[j];
+                if (Math.hypot(n.x - b.x, n.y - b.y) < 16) {
+                    n.hp -= (b.damage || 35);
+                    if (!n.hostile) { n.hostile = true; n.role = 'HOSTILE SCAVENGER'; n.color = '#d9534f'; }
+                    if (n.hp <= 0) {
+                        npcs.splice(j, 1);
+                        droppedItems.push({ id: uidCounter++, x: n.x, y: n.y, item: { uid: uidCounter++, ...ITEM_TEMPLATES.find(t => t.key === 'scrap'), storedMode: null, storedItems: [] }, ttlSec: DROPPED_TTL_SEC });
+                        showToast(`Shot ${n.name}!`);
+                    }
+                    hit = true; break;
+                }
+            }
+        } else if (Math.hypot(player.x - b.x, player.y - b.y) < player.radius) {
+            damagePlayer(14, Math.atan2(b.vy, b.vx));
+            hit = true;
+        }
+        if (hit || --b.life <= 0 || isWallAt(b.x, b.y)) bullets.splice(i, 1);
+    }
+
+    // NPC AI: Hostile scavengers chase & strike Kien when in range
     npcs.forEach(npc => {
-        if (Math.hypot(npc.x - player.x, npc.y - player.y) < TILE_SIZE * 1.15) { npc.angle = Math.atan2(player.y - npc.y, player.x - npc.x); return; }
+        const dToPlayer = Math.hypot(player.x - npc.x, player.y - npc.y);
+        const npcDist = getDistrictAt(npc.x, npc.y);
+        if (npc.npcType === 'wanderer' && npcDist.hostile && !npc.hostile) {
+            npc.hostile = true; npc.role = 'HOSTILE SCAVENGER'; npc.color = '#d9534f';
+        }
+
+        if (npc.hostile && dToPlayer < 260 && zone === 'street') {
+            npc.angle = Math.atan2(player.y - npc.y, player.x - npc.x);
+            if (dToPlayer > 28) {
+                const cx = npc.x + Math.cos(npc.angle) * 2.15, cy = npc.y + Math.sin(npc.angle) * 2.15;
+                if (!isSolidCollisionAt(cx - 12, cy - 12) && !isSolidCollisionAt(cx + 12, cy + 12)) { npc.x = cx; npc.y = cy; }
+            } else {
+                npc.attackCd = (npc.attackCd || 0) - 1;
+                if (npc.attackCd <= 0) {
+                    npc.attackCd = 45;
+                    damagePlayer(14, npc.angle);
+                }
+            }
+            return;
+        }
+
+        if (dToPlayer < TILE_SIZE * 1.15) { npc.angle = Math.atan2(player.y - npc.y, player.x - npc.x); return; }
         if (--npc.moveTimer <= 0) { npc.isMoving = npc.npcType === 'wanderer' ? Math.random() < 0.78 : Math.random() < 0.45; npc.moveTimer = 60 + Math.floor(Math.random() * 90); npc.angle = Math.random() * 6.283; }
         if (!npc.isMoving) return;
         const spd = npc.npcType === 'wanderer' ? 1.15 : 0.65, tx = npc.x + Math.cos(npc.angle) * spd, ty = npc.y + Math.sin(npc.angle) * spd;
@@ -989,6 +1234,8 @@ function updatePlayerAndEntities(dt, now, w, h) {
         if ((npc.npcType === 'wanderer' ? gt === 0 : (gt === 5 || gt === 8)) && !isSolidCollisionAt(tx - 12, ty - 12) && !isSolidCollisionAt(tx + 12, ty + 12)) { npc.x = tx; npc.y = ty; }
         else { npc.angle += 1.57; npc.moveTimer = 25; }
     });
+
+    if (player.health <= 0) { handlePlayerDeath(inActiveDensity ? 'Engulfed by Density Fog' : 'Slum Hazards'); return; }
 
     if (now - lastBirdCheckTime >= 1000) {
         lastBirdCheckTime = now;
@@ -1062,7 +1309,6 @@ function renderWorld(now) {
         }
     });
 
-    // Ground dropped items
     droppedItems.forEach(d => {
         const dx = d.x - camX, dy = d.y - camY;
         wCtx.fillStyle = '#d4b46a'; wCtx.strokeStyle = '#111'; wCtx.lineWidth = 1.5;
@@ -1076,7 +1322,7 @@ function renderWorld(now) {
     npcs.forEach(npc => {
         const nx = npc.x - camX, ny = npc.y - camY;
         drawCircleChar(nx, ny, 14, npc.angle, npc.color, false);
-        wCtx.fillStyle = '#e2e2e2'; wCtx.font = 'bold 11px "Courier New", monospace'; wCtx.textAlign = 'center';
+        wCtx.fillStyle = npc.hostile ? '#ff8a80' : '#e2e2e2'; wCtx.font = 'bold 11px "Courier New", monospace'; wCtx.textAlign = 'center';
         wCtx.fillText(npc.name, nx, ny - 22);
     });
 
@@ -1088,6 +1334,23 @@ function renderWorld(now) {
     else { grad.addColorStop(0, `rgba(${dist.fogRgb},0.06)`); grad.addColorStop(1, `rgba(${dist.fogRgb},0.97)`); }
     wCtx.fillStyle = grad; wCtx.fillRect(0, 0, w, h);
     wCtx.restore();
+
+    // Dotted route line & directional arrow for active SlumberMaps delivery
+    if (activeDelivery) {
+        const tx = activeDelivery.x - camX, ty = activeDelivery.y - camY;
+        const ang = Math.atan2(ty - h / 2, tx - w / 2);
+        wCtx.save();
+        wCtx.strokeStyle = 'rgba(110, 198, 255, 0.65)';
+        wCtx.lineWidth = 2;
+        wCtx.setLineDash([6, 8]);
+        wCtx.beginPath(); wCtx.moveTo(w / 2, h / 2); wCtx.lineTo(tx, ty); wCtx.stroke();
+        wCtx.setLineDash([]);
+        const ax = w / 2 + Math.cos(ang) * 44, ay = h / 2 + Math.sin(ang) * 44;
+        wCtx.translate(ax, ay); wCtx.rotate(ang);
+        wCtx.fillStyle = '#6ec6ff';
+        wCtx.beginPath(); wCtx.moveTo(8, 0); wCtx.lineTo(-6, -5); wCtx.lineTo(-6, 5); wCtx.closePath(); wCtx.fill();
+        wCtx.restore();
+    }
 
     drawCircleChar(w / 2, h / 2, player.radius, player.angle, '#dedede', true);
 
@@ -1109,9 +1372,22 @@ function renderWorld(now) {
 function drawCircleChar(x, y, rad, ang, col, isP) {
     wCtx.save(); wCtx.translate(x, y); wCtx.rotate(ang);
     const sw = (isP && player.swingTimer > 0) ? Math.sin(player.swingTimer * 0.6) * 7 : 0;
+    const eq = isP ? inventory.find(i => i.uid === player.equippedId) : null;
+
+    // Draw Scrap Shield in front if equipped
+    if (eq && eq.category === 'shield') {
+        wCtx.strokeStyle = '#9aa5b1'; wCtx.lineWidth = 4;
+        wCtx.beginPath(); wCtx.arc(4, 0, rad + 6, -0.95, 0.95); wCtx.stroke();
+    }
+    // Draw Scrap Knife blade if equipped
+    if (eq && eq.category === 'melee') {
+        wCtx.fillStyle = '#cfd8dc';
+        wCtx.fillRect(rad + 2 + sw, 4, 12, 3);
+    }
+
     wCtx.fillStyle = col; wCtx.strokeStyle = '#111'; wCtx.lineWidth = 2;
     wCtx.beginPath(); wCtx.arc(6, -rad - 3, 4.5, 0, 6.283); wCtx.fill(); wCtx.stroke();
-    wCtx.beginPath(); wCtx.arc(6 + sw, rad + 3, 4.5, 0, 6.283); wCtx.fill(); wCtx.stroke();
+    wCtx.beginPath(); wCtx.arc(6 + sw, radius + 3, 4.5, 0, 6.283); wCtx.fill(); wCtx.stroke();
     wCtx.beginPath(); wCtx.arc(0, 0, rad, 0, 6.283); wCtx.fill(); wCtx.stroke();
     wCtx.restore();
 }
